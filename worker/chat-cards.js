@@ -1,0 +1,143 @@
+// 대화 카드 보기: 화면 캡처 원문(줄 배열)을 사용자 지시 / AI 답변 / 도구 실행 / hc 메시지로 "추정"해 나눈다.
+// 원문은 건드리지 않고 화면 표시만 바꾼다. parseChat/renderChatInto 는 서로·바깥 변수를 참조하지 않아
+// 함수 본문 그대로 페이지 스크립트에 넣을 수 있다(CHAT_SCRIPT).
+
+export function parseChat(rawLines){
+ const SEP='── 화면 갱신 ──';
+ const ANSI=/\x1b\[[0-?]*[ -/]*[@-~]/g;
+ const norm=s=>String(s).replace(/\s+/g,' ').trim();
+ const isRule=l=>/^\s*[─━═\-_]{8,}\s*$/.test(l);
+ const isNote=l=>/^… .* …$/.test(l.trim());
+ const isNoise=l=>/^\s*(⏵|⚠\s*ai-usage|\?\s*for shortcuts|←\s*for agents|esc to (interrupt|cancel)|Press up to edit|[▸○]\s*(Worked|Thought) for|✻|※\s*recap|[✢✳✶✽]\s|[⠀-⣿])/.test(l)
+  ||/^\s*(⎿|└)\s+Tip:/.test(l)||/^\s*●\s*\[\d{1,2}:\d{2}:\d{2}\]/.test(l)
+  ||/^\s*[\w.\- ]+\s(low|medium|high|xhigh)\s*·\s/.test(l)||/\bauto\s*·\s.*\b(low|medium|high)\b/.test(l);
+ const toolish=t=>/\s·\s\d+(\.\d+)?s$/.test(t)||/^(Ran|Explored|Edited|Edit|Wrote|Write|Searched|Listed|Called|Waited|Updated|Monitor|Bash|PowerShell)\b/.test(t)||/^[A-Za-z][\w.:-]*\(/.test(t);
+ const REQ=/^── Session Desk 요청 /;
+
+ function parseBlock(lines){
+  const clean=lines.map(x=>String(x).replace(ANSI,'').replace(/\s+$/,''));
+  const first=clean.findIndex(l=>l.trim());
+  if(first>=0&&REQ.test(clean[first])){
+   const body=clean.slice(first+1).filter(l=>!isNote(l)).join('\n').trim();
+   return body?[{kind:'user',via:'모니터 요청',head:'',text:body}]:[];
+  }
+  const msgs=[];let cur=null,blank=false;
+  const start=(kind,text,extra)=>{cur={kind,lines:[text],...extra};msgs.push(cur);blank=false};
+  for(const l of clean){
+   if(isNote(l))continue;
+   if(isRule(l)){cur=null;blank=false;continue}
+   if(isNoise(l))continue;
+   if(!l.trim()){if(cur)blank=true;continue}
+   let m;
+   if((m=l.match(/^(?:❯|›|>)\s?(.*)$/))){
+    const text=m[1];
+    if(!text.trim()||/^(Ask |Type your message|Try ")/.test(text)){cur=null;blank=false;continue}
+    const h=text.match(/^<hc from="?([^">\s]+)"?[^>]*>(.*)$/);
+    if(h){const open=!h[2].includes('</hc>');start('hc',h[2].replace('</hc>','').trim(),{from:h[1],open})}
+    else start('user',text);
+    continue;
+   }
+   if((m=l.match(/^[●•]\s+(.*)$/))){
+    const text=m[1].replace(/\s*\(ctrl\+o to expand\)\s*$/,'');
+    start(toolish(text)?'tool':'ai',text);
+    continue;
+   }
+   if((m=l.match(/^\s*(?:⎿|└|│|├)\s?(.*)$/))){
+    if(cur&&cur.kind==='tool')cur.lines.push(m[1]);
+    else start('tool','(도구 결과)',{});
+    continue;
+   }
+   const t=l.replace(/^ {1,2}/,'');
+   if(cur&&cur.kind==='hc'&&cur.open){
+    if(blank)cur.lines.push('');
+    if(t.includes('</hc>')){cur.open=false;cur.lines.push(t.replace('</hc>','').trimEnd())}else cur.lines.push(t);
+    blank=false;continue;
+   }
+   if(!cur){start('ai',t.trim());continue}
+   if(blank&&(cur.kind==='tool'||cur.kind==='user'||cur.kind==='hc')){start('ai',t.trim());continue}
+   if(blank)cur.lines.push('');
+   cur.lines.push(t);blank=false;
+  }
+  return msgs.map(c=>{
+   const head=c.lines[0],body=c.lines.slice(1).join('\n').trim();
+   return c.kind==='tool'?{kind:'tool',head,text:body}:{kind:c.kind,from:c.from,head:'',text:c.lines.join('\n').trim()};
+  }).filter(c=>c.head||c.text);
+ }
+
+ const blocks=[];let curB=[];
+ for(const x of rawLines){if(x===SEP){blocks.push(curB);curB=[]}else curB.push(x)}
+ blocks.push(curB);
+
+ const out=[];
+ const keyOf=m=>norm((m.head||'')+' '+(m.text||''));
+ const same=(a,b)=>a.kind===b.kind&&(a.from||'')===(b.from||'');
+ const related=(a,b)=>a===b||(Math.min(a.length,b.length)>=12&&(a.includes(b)||b.includes(a)));
+ for(const bm of blocks.map(parseBlock)){
+  bm.forEach(m=>{m.key=keyOf(m)});
+  if(!bm.length)continue;
+  // 겹치는 화면에서 가장 최근 일치 위치를 닻으로 삼고, 그 앞은 앞에, 뒤는 뒤에 이어 붙인다.
+  let anchor=-1,hit=-1;
+  for(let j=0;j<bm.length&&anchor<0;j++){
+   for(let i=out.length-1;i>=Math.max(0,out.length-120);i--){
+    if(same(out[i],bm[j])&&related(out[i].key,bm[j].key)){anchor=j;hit=i;break}
+   }
+  }
+  if(anchor<0){out.push(...bm);continue}
+  out.splice(hit,0,...bm.slice(0,anchor));
+  let from=hit+anchor;
+  for(let j=anchor;j<bm.length;j++){
+   const m=bm[j];let h=-1;
+   for(let i=from;i<out.length;i++){if(same(out[i],m)&&related(out[i].key,m.key)){h=i;break}}
+   if(h>=0){if(m.key.length>=out[h].key.length)out[h]=m;from=h+1}
+   else{out.splice(from,0,m);from++}
+  }
+ }
+ return out;
+}
+
+export function renderChatInto(box,panel,msgs,aiLabel){
+ const MAX=60;
+ const open=panel._chatOpen||(panel._chatOpen=new Set());
+ const mk=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n};
+ const nodes=[];
+ if(!msgs.length){nodes.push(mk('div','chat-empty','아직 구분할 대화가 없습니다. 원문 보기에서 화면을 확인하세요.'))}
+ else{
+  const shown=msgs.slice(-MAX);
+  if(msgs.length>shown.length)nodes.push(mk('div','chat-note','… 이전 '+(msgs.length-shown.length)+'개 메시지는 생략되었습니다 …'));
+  for(const m of shown){
+   const key=m.kind+'|'+String(m.key||'').slice(0,60);
+   if(m.kind==='tool'){
+    const d=document.createElement('details');d.className='chat-card chat-tool';
+    if(open.has(key))d.open=true;
+    d.addEventListener('toggle',()=>{if(d.open)open.add(key);else open.delete(key)});
+    const sm=mk('summary','chat-tool-head','⚙ '+(m.head||'도구 실행'));d.append(sm);
+    if(m.text)d.append(mk('pre','chat-tool-body',m.text));
+    nodes.push(d);continue;
+   }
+   const c=mk('div','chat-card chat-'+m.kind);
+   const who=m.kind==='user'?(m.via||'사용자 지시'):m.kind==='hc'?('hc 메시지'+(m.from?' · '+m.from:'')):(aiLabel||'AI');
+   c.append(mk('div','chat-who',who),mk('div','chat-text',m.text));
+   nodes.push(c);
+  }
+ }
+ nodes.push(mk('div','chat-foot','화면 캡처를 해석해 나눈 보기입니다. 정확한 내용은 원문 보기에서 확인하세요.'));
+ box.replaceChildren(...nodes);
+}
+
+export const CHAT_SCRIPT=[parseChat,renderChatInto].map(f=>f.toString()).join('\n');
+
+export const CHAT_CSS=String.raw`
+.view-tabs{display:inline-flex;gap:0;border:1px solid var(--line);border-radius:8px;overflow:hidden}.view-tabs button{border:0;border-radius:0;background:transparent;color:var(--ink);padding:5px 11px;font-size:12px}.view-tabs button[aria-pressed="true"]{background:var(--green);color:var(--primary-ink,#fff);font-weight:650}
+.session-panel .terminal.chatview{white-space:normal;overflow-wrap:anywhere;font:13px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column;gap:10px}
+.chat-card{border-radius:10px;padding:10px 13px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);color:#e6ede6;max-width:100%}
+.chat-who{font-size:11px;font-weight:700;letter-spacing:.3px;margin-bottom:4px;opacity:.75}
+.chat-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-user{align-self:flex-end;background:rgba(115,160,95,.28);border-color:rgba(160,205,130,.45);max-width:92%}
+.chat-ai{align-self:flex-start;max-width:96%}
+.chat-hc{align-self:center;background:rgba(240,190,90,.14);border-color:rgba(240,190,90,.5);width:96%}
+.chat-tool{background:transparent;border-style:dashed;padding:6px 11px;font-size:12px;opacity:.85}
+.chat-tool-head{cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;list-style-position:inside}
+.chat-tool[open] .chat-tool-head{white-space:normal;overflow-wrap:anywhere}
+.chat-tool-body{margin:6px 0 0;padding:8px;background:rgba(0,0,0,.25);border-radius:6px;overflow-x:auto;white-space:pre;font:12px/1.6 ui-monospace,Consolas,monospace}
+.chat-note,.chat-foot,.chat-empty{font-size:11px;color:#a9c09f;text-align:center}
+`;

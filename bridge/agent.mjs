@@ -62,7 +62,7 @@ export async function runBridge(config){
  console.log('Bridge started for '+(config.projectName||path.basename(workspace))+'; dynamic project sessions.');
  const syncScreens=async()=>{
   sessions=await discover({hcCall,workspace,visible});for(const s of sessions){redactSession(s);if(s.state==='live'&&typeof s.text==='string'&&s.text){store.addCapture(tkey(s),s.text,{observedAt:Number(s.screenUpdatedAt)||Date.now()});const r=store.render(tkey(s));if(r){s.text=r.text;s.transcript=r.transcript}}}store.prune(new Set(sessions.map(s=>store.keyOf(tkey(s)))));const alive=new Set(sessions.map(identity));for(const fp of sentHashes.keys())if(!alive.has(fp))sentHashes.delete(fp);
-  if(!usagePending){usagePending=true;collectUsage({codexPath:config.codexPath,agyPath:config.agyPath,cacheDir:config.usageDir||defaultCacheDir()}).then(v=>{usage=mergeUsage(usage,v)}).finally(()=>{usagePending=false})}
+  if(!usagePending){usagePending=true;collectUsage({codexPath:config.codexPath,cacheDir:config.usageDir||defaultCacheDir()}).then(v=>{usage=mergeUsage(usage,v)}).finally(()=>{usagePending=false})}
   usage=mergeUsage(usage,{claude:await readClaudeCache(config.usageDir||defaultCacheDir())});
   const hashes=new Map();const updates=sessions.map(s=>{if(typeof s.text!=='string')return s;const fp=identity(s),hash=screenHash(s);hashes.set(fp,hash);if(sentHashes.get(fp)!==hash)return s;const {text,transcript,screenUpdatedAt,...summary}=s;return summary});
   const accepted=await call('/api/agent/sync',{sessions:updates,usage});if(commandEpoch===Infinity)commandEpoch=accepted.now;if(!Number.isFinite(commandEpoch))throw Error('Server command epoch unavailable');for(const[fp,hash]of hashes)sentHashes.set(fp,hash);nextSync=Date.now()+SYNC_MS;

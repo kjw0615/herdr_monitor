@@ -53,7 +53,7 @@ export async function runBridge(config){
  const call=async(route,data)=>{const r=await fetch(new URL(route,origin.origin),{method:'POST',headers:{'Content-Type':'application/json','X-Bridge-Key':config.bridgeKey},body:JSON.stringify({...data,project}),redirect:'error',signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('Service HTTP '+r.status);return r.json()};
  const hcCall=async args=>(await exec(hc,args,{cwd:workspace,windowsHide:true,timeout:20000,maxBuffer:3*1024*1024})).stdout;
  const files=createFileHandler({workspace,journal:fileJournal,save});
- let failures=0,first=true,usage={},usagePending=false,usageAt=0,codexPath=config.codexPath;
+ let failures=0,first=true,usage={},usagePending=false;
  let sessions=[],nextSync=0,syncPending=false,visible=new Set();const following=new Map(),sentHashes=new Map();
  const store=createTranscriptStore(),tkey=t=>({projectKey:key,id:t.id,createdMs:t.createdMs});
  const publishScreen=async(t,{text,session,captureId=''})=>{const clean=redact(text);store.addCapture(tkey(t),clean,{observedAt:Date.now()});const r=store.render(tkey(t)),screen={text:r?r.text:clean,transcript:r?.transcript,...activityState(session,text,t.agent)},fp=identity(t),hash=screenHash(screen);
@@ -62,8 +62,7 @@ export async function runBridge(config){
  console.log('Bridge started for '+(config.projectName||path.basename(workspace))+'; dynamic project sessions.');
  const syncScreens=async()=>{
   sessions=await discover({hcCall,workspace,visible});for(const s of sessions){redactSession(s);if(s.state==='live'&&typeof s.text==='string'&&s.text){store.addCapture(tkey(s),s.text,{observedAt:Number(s.screenUpdatedAt)||Date.now()});const r=store.render(tkey(s));if(r){s.text=r.text;s.transcript=r.transcript}}}store.prune(new Set(sessions.map(s=>store.keyOf(tkey(s)))));const alive=new Set(sessions.map(identity));for(const fp of sentHashes.keys())if(!alive.has(fp))sentHashes.delete(fp);
-  if(!codexPath){const c=sessions.find(s=>s.agent==='codex');if(c){const g=JSON.parse(await hcCall(['get',c.id]));codexPath=g.argv?.[0]}}
-  if(!usagePending&&Date.now()-usageAt>=60000){usagePending=true;usageAt=Date.now();collectUsage({codexPath,cacheDir:config.usageDir||defaultCacheDir()}).then(v=>{usage=mergeUsage(usage,v)}).finally(()=>{usagePending=false})}
+  if(!usagePending){usagePending=true;collectUsage({codexPath:config.codexPath,agyPath:config.agyPath,cacheDir:config.usageDir||defaultCacheDir()}).then(v=>{usage=mergeUsage(usage,v)}).finally(()=>{usagePending=false})}
   usage=mergeUsage(usage,{claude:await readClaudeCache(config.usageDir||defaultCacheDir())});
   const hashes=new Map();const updates=sessions.map(s=>{if(typeof s.text!=='string')return s;const fp=identity(s),hash=screenHash(s);hashes.set(fp,hash);if(sentHashes.get(fp)!==hash)return s;const {text,transcript,screenUpdatedAt,...summary}=s;return summary});
   const accepted=await call('/api/agent/sync',{sessions:updates,usage});if(commandEpoch===Infinity)commandEpoch=accepted.now;if(!Number.isFinite(commandEpoch))throw Error('Server command epoch unavailable');for(const[fp,hash]of hashes)sentHashes.set(fp,hash);nextSync=Date.now()+SYNC_MS;

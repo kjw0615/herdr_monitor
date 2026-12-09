@@ -60,6 +60,7 @@ function usageDOM(target){
   for(const w of v?.windows||[]){
    if(w.label!=='5h'&&w.label!=='주간')continue;
    const group=w.group||'';
+   if(name==='agy'&&!/^Gemini(?:\s|$)/i.test(group))continue;
    if(!groups.has(group))groups.set(group,new Map());
    groups.get(group).set(w.label,w);
   }

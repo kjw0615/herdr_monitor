@@ -15,6 +15,7 @@ export function parseChat(rawLines){
   ||/^\s*(⎿|└)\s+Tip:/.test(l)||/^\s*●\s*\[\d{1,2}:\d{2}:\d{2}\]/.test(l)
   ||/^\s*[\w.\- ]+\s(low|medium|high|xhigh)\s*·\s/.test(l)||/\bauto\s*·\s.*\b(low|medium|high)\b/.test(l);
  const toolish=t=>/\s·\s\d+(\.\d+)?s$/.test(t)||/^(Ran|Explored|Edited|Edit|Wrote|Write|Searched|Listed|Called|Waited|Updated|Monitor|Bash|PowerShell)\b/.test(t)||/^[A-Za-z][\w.:-]*\(/.test(t);
+ const isSys=t=>/^(Scheduled \d+ (timer|task)s?|Ran \d+ [A-Za-z ]{1,30}$|Working \(.*(esc to interrupt|\d+[smh])|Workingb.*\d+ background terminals? running|\d+ background terminals? running|Waiting for background terminal)/.test(t);
  const REQ=/^── Session Desk 요청 /;
 
  function parseBlock(lines){
@@ -32,6 +33,8 @@ export function parseChat(rawLines){
    if(isNoise(l))continue;
    if(!l.trim()){if(cur)blank=true;continue}
    let m;
+   const sysT=l.replace(/^\s*(?:[●•⎿└]\s*)?/,'');
+   if(isSys(sysT)&&!/^(?:❯|›|>)/.test(l)){start('tool',sysT.replace(/\s*\(ctrl\+o to expand\)\s*$/,''));continue}
    if((m=l.match(/^(?:❯|›|>)\s?(.*)$/))){
     const text=m[1];
     if(!text.trim()||/^(Ask |Type your message|Try ")/.test(text)){cur=null;blank=false;continue}

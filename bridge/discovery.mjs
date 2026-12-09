@@ -8,7 +8,7 @@ export async function discover({hcCall,workspace,controlNames=[],visible=null}){
  for(const t of ls.terminals||[]){
   if(t.state!=='live'||!samePath(t.cwd,workspace)||!detectAgent(t.agent))continue;
   const g=JSON.parse(await hcCall(['get',t.address]));
-  const agent=detectAgent(g.foreground?.name||g.argv?.[0]||t.agent);
+  const agent=detectAgent(g.status?.app||g.foreground?.argv?.join(' ')||g.foreground?.name||g.argv?.[0]||t.agent);
   if(!agent||!samePath(g.cwd,workspace)||g.state!=='live')continue;
   const wanted=visible===null||visible.has(t.address+':'+Number(g.created_ms||0));
   let text='';if(wanted)try{text=(await readLatestScreen({hcCall,address:t.address,agent,status:g.status?.state})).text||''}catch{text='최근 출력을 읽지 못했습니다.'}

@@ -25,7 +25,7 @@ async function listProjects(env){
  const client=createSupabase(env),root=supabaseBucket(client);
  const {objects}=await root.list({prefix:'projects/',suffix:'/snapshot',limit:200});
  const out=await Promise.all(objects.map(async o=>{
-  const m=o.key.match(/^projects\/([a-z0-9][a-z0-9-]{0,39})\/snapshot$/);if(!m)return null;
+  const m=o.key.match(/^projects\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,59})\/snapshot$/);if(!m)return null;
   const obj=await root.get(o.key),snap=obj?await obj.json():null;if(!snap)return null;
   const stale=Date.now()-(snap.updatedAt||0)>30000;
   return {slug:m[1],name:snap.project?.name||m[1],updatedAt:snap.updatedAt||0,online:!stale,

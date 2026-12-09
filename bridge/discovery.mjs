@@ -2,7 +2,7 @@ import path from 'node:path';
 import {readLatestScreen} from './screen.mjs';
 import {activityState} from './activity-state.mjs';
 export const samePath=(a,b)=>!!a&&!!b&&path.resolve(a).replace(/\\/g,'/').toLowerCase()===path.resolve(b).replace(/\\/g,'/').toLowerCase();
-export function detectAgent(value){const s=String(value).toLowerCase();if(/(?:^|[\\/\s])codex(?:\.exe)?(?:$|\s)/.test(s))return 'codex';if(/(?:^|[\\/\s])claude(?:-code|\.exe)?(?:$|\s)/.test(s))return 'claude';return null}
+export function detectAgent(value){const s=String(value).toLowerCase();if(/(?:^|[\\/\s])codex(?:\.exe)?(?:$|\s)/.test(s))return 'codex';if(/(?:^|[\\/\s])claude(?:-code|\.exe)?(?:$|\s)/.test(s))return 'claude';if(/(?:^|[\\/\s])(?:antigravity|agy)(?:\.exe)?(?:$|\s)/.test(s))return 'antigravity';return null}
 export async function discover({hcCall,workspace,controlNames=[],visible=null}){
  const ls=JSON.parse(await hcCall(['ls','--json'])),out=[];
  for(const t of ls.terminals||[]){

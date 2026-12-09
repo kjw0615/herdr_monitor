@@ -1,0 +1,19 @@
+import path from 'node:path';
+import {readLatestScreen} from './screen.mjs';
+import {activityState} from './activity-state.mjs';
+export const samePath=(a,b)=>!!a&&!!b&&path.resolve(a).replace(/\\/g,'/').toLowerCase()===path.resolve(b).replace(/\\/g,'/').toLowerCase();
+export function detectAgent(value){const s=String(value).toLowerCase();if(/(?:^|[\\/\s])codex(?:\.exe)?(?:$|\s)/.test(s))return 'codex';if(/(?:^|[\\/\s])claude(?:-code|\.exe)?(?:$|\s)/.test(s))return 'claude';return null}
+export async function discover({hcCall,workspace,controlNames=[],visible=null}){
+ const ls=JSON.parse(await hcCall(['ls','--json'])),out=[];
+ for(const t of ls.terminals||[]){
+  if(t.state!=='live'||!samePath(t.cwd,workspace)||!detectAgent(t.agent))continue;
+  const g=JSON.parse(await hcCall(['get',t.address]));
+  const agent=detectAgent(g.foreground?.name||g.argv?.[0]||t.agent);
+  if(!agent||!samePath(g.cwd,workspace)||g.state!=='live')continue;
+  const wanted=visible===null||visible.has(t.address+':'+Number(g.created_ms||0));
+  let text='';if(wanted)try{text=(await readLatestScreen({hcCall,address:t.address,agent,status:g.status?.state})).text||''}catch{text='최근 출력을 읽지 못했습니다.'}
+  const {status,completionId}=activityState(g,text,agent);
+  out.push({id:t.address,address:t.address,name:g.name||t.address,role:g.name||t.address,label:g.labels?.['display-name']||g.name||t.address,agent,createdMs:Number(g.created_ms)||0,state:g.state,status,completionId,turn:Number(g.turn)||0,...(wanted?{text,screenUpdatedAt:Date.now()}:{}),baseCanSend:controlNames.includes(g.name)});
+ }
+ return out.slice(0,60);
+}

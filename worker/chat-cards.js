@@ -161,7 +161,6 @@ export function renderChatInto(box,panel,msgs,aiLabel){
    nodes.push(c);
   }
  }
- nodes.push(mk('div','chat-foot','화면 캡처를 해석해 나눈 보기입니다. 정확한 내용은 원문 보기에서 확인하세요.'));
  box.replaceChildren(...nodes);
 }
 

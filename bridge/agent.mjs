@@ -54,16 +54,7 @@ export async function runBridge(config){
  const save=async()=>{const tmp=journalPath+'.tmp';await writeFile(tmp,JSON.stringify(fileJournal));await rename(tmp,journalPath)};
  const call=async(route,data)=>{const r=await fetch(new URL(route,origin.origin),{method:'POST',headers:{'Content-Type':'application/json','X-Bridge-Key':config.bridgeKey},body:JSON.stringify({...data,project}),redirect:'error',signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('Service HTTP '+r.status);return r.json()};
  const hcCall=async args=>(await exec(hc,args,{cwd:workspace,windowsHide:true,timeout:20000,maxBuffer:3*1024*1024})).stdout;
- const configuredApp=config.herdrApp||process.env.HERDR_APP_EXE;
- const appOptions={cwd:workspace,windowsHide:true,timeout:20000,maxBuffer:1024*1024};
- const appCall=async args=>{
-  try{return (await exec(configuredApp||'herdr-app.exe',args,appOptions)).stdout}
-  catch(error){
-   if(configuredApp||error.code!=='ENOENT'||!process.env.LOCALAPPDATA)throw error;
-   const installed=path.join(process.env.LOCALAPPDATA,'Programs','herdr-app','herdr-app.exe');
-   return (await exec(installed,args,appOptions)).stdout;
-  }
- };
+ const appCall=async args=>(await exec(config.herdrApp||'herdr-app.exe',args,{cwd:workspace,windowsHide:true,timeout:20000,maxBuffer:1024*1024})).stdout;
  const files=createFileHandler({workspace,journal:fileJournal,save});
  let failures=0,first=true,usage={},usagePending=false;
  let sessions=[],nextSync=0,syncPending=false,visible=new Set();const following=new Map(),sentHashes=new Map();

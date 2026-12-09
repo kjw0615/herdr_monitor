@@ -6,8 +6,6 @@ import os from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {discover,samePath,matchesSession} from './discovery.mjs';
-import {SESSION_CREATE,UUID_V4} from '../shared/session-create.mjs';
-import {launchSession} from './session-create.mjs';
 import {deliver,mailboxEntry as entry} from './delivery.mjs';
 import {collectUsage,readClaudeCache,defaultCacheDir} from './usage.mjs';
 import {mergeUsage} from './usage-state.mjs';
@@ -54,7 +52,6 @@ export async function runBridge(config){
  const save=async()=>{const tmp=journalPath+'.tmp';await writeFile(tmp,JSON.stringify(fileJournal));await rename(tmp,journalPath)};
  const call=async(route,data)=>{const r=await fetch(new URL(route,origin.origin),{method:'POST',headers:{'Content-Type':'application/json','X-Bridge-Key':config.bridgeKey},body:JSON.stringify({...data,project}),redirect:'error',signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('Service HTTP '+r.status);return r.json()};
  const hcCall=async args=>(await exec(hc,args,{cwd:workspace,windowsHide:true,timeout:20000,maxBuffer:3*1024*1024})).stdout;
- const appCall=async args=>(await exec(config.herdrApp||'herdr-app.exe',args,{cwd:workspace,windowsHide:true,timeout:20000,maxBuffer:1024*1024})).stdout;
  const files=createFileHandler({workspace,journal:fileJournal,save});
  let failures=0,first=true,usage={},usagePending=false;
  let sessions=[],nextSync=0,syncPending=false,visible=new Set();const following=new Map(),sentHashes=new Map();
@@ -78,20 +75,6 @@ export async function runBridge(config){
   const nextVisible=new Set((work.visible||[]).map(identity));if([...nextVisible].sort().join('|')!==[...visible].sort().join('|'))nextSync=0;visible=nextVisible;
   if(first){console.log('First sync accepted: '+sessions.length+' role sessions.');first=false}
   for(const c of commands||[]){
-   if(c?.kind===SESSION_CREATE){
-    if(c.projectKey!==key||typeof c.id!=='string'||!UUID_V4.test(c.id)||!(c.expiresAt>work.now+Date.now()-receivedAt))continue;
-    if(!recent.get(c.id)){
-     const uncertain={status:'uncertain',detail:'세션이 생성됐을 수 있습니다. Herdr에서 먼저 확인해 주세요.',at:Date.now()};
-     recent.set(c.id,uncertain);
-     if(Number.isFinite(c.createdAt)&&c.createdAt>=commandEpoch){
-      const result=await launchSession({request:c,workspace,appCall,hcCall});
-      recent.set(c.id,{...result,at:Date.now()});
-      if(result.terminal)nextSync=0;
-     }
-    }
-    await call('/api/agent/ack',{id:c.id,...recent.get(c.id)});
-    continue;
-   }
    if(!validCommand(c,work.now||Date.now()))continue;
    if(!recent.get(c.id)){
     if(!Number.isFinite(c.createdAt)||c.createdAt<commandEpoch){recent.set(c.id,{status:'uncertain',detail:'bridge 시작 전 대기 요청은 재전달하지 않습니다. 대상 확인 후 새 ID로 요청하세요.',at:Date.now()})}else{

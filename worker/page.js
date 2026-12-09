@@ -48,7 +48,39 @@ function toggleView(id){markSeen(id);if(mode==='individual'){pick(id);return}if(
 function hideView(id){if(mode==='all')visibleIds=new Set(sessions().map(s=>s.id));mode='selection';visibleIds.delete(id);render();queueView()}
 function enable(){const s=sessions().find(s=>s.id===selected);$('preview').disabled=busy||data?.auth!==true||!online()||!s?.canSend||s.state!=='live'||!$('prompt').value.trim()}
 function viewMode(v){mode=v;render();queueView()}
-function usageDOM(target){const quotas=data?.snapshot?.usage||{},signature=JSON.stringify(quotas)+'|'+Object.values(quotas).map(v=>(Date.now()-(v.observedAt||0)>120000)+':'+(v.windows||[]).map(w=>!!w.resetsAt&&w.resetsAt<=Date.now()).join(',')).join(';');if(target._usageSignature===signature)return;target._usageSignature=signature;target.replaceChildren();for(const name of ['codex','claude']){let v=data?.snapshot?.usage?.[name],div=el('div','','quota-provider');div.append(el('strong',name==='codex'?'Codex':'Claude'));if(v?.windows?.length){for(const w of v.windows){let row=el('div','','quota-row');row.append(el('span',w.label),el('span',w.remainingPercent.toFixed(1).replace('.0','')+'% 남음'));div.append(row);let bar=document.createElement('progress');bar.max=100;bar.value=w.remainingPercent;bar.setAttribute('aria-label',name+' '+w.label+' 남은 사용량');div.append(bar);if(w.resetsAt)div.append(el('div',w.resetsAt<=Date.now()?'이전 값 · 새 정보 갱신 대기':new Date(w.resetsAt).toLocaleString('ko-KR')+' 초기화','small quota-reset'));}}else div.append(el('div','사용량 미확인','unavailable'));if(v?.error)div.title=v.error;target.append(div)}}
+function usageDOM(target){
+ const quotas=data?.snapshot?.usage||{},now=Date.now();
+ const signature=JSON.stringify(quotas)+'|'+Object.values(quotas).map(v=>(v.windows||[]).map(w=>w.resetsAt>0&&w.resetsAt<=now).join(',')).join(';');
+ if(target._usageSignature===signature)return;
+ target._usageSignature=signature;target.replaceChildren();
+ for(const [name,label] of [['agy','안티'],['claude','클로드'],['codex','코덱스']]){
+  const v=quotas[name],div=el('div','','quota-provider');
+  div.append(el('strong',label));
+  const groups=new Map();
+  for(const w of v?.windows||[]){
+   if(w.label!=='5h'&&w.label!=='주간')continue;
+   const group=w.group||'';
+   if(!groups.has(group))groups.set(group,new Map());
+   groups.get(group).set(w.label,w);
+  }
+  if(!groups.size)div.append(el('div','사용량 미확인','unavailable'));
+  for(const [group,windows] of groups){
+   if(group)div.append(el('div',group,'small quota-group'));
+   for(const [key,period] of [['5h','5시간'],['주간','주간']]){
+    const w=windows.get(key),row=el('div','','quota-row');
+    row.append(el('span',period),el('span',w?w.remainingPercent.toLocaleString('ko-KR',{maximumFractionDigits:1})+'% 남음':'미확인'));
+    div.append(row);
+    if(!w)continue;
+    const bar=document.createElement('progress');
+    bar.max=100;bar.value=w.remainingPercent;
+    bar.setAttribute('aria-label',[label,group,period,'남은 사용량'].filter(Boolean).join(' '));
+    div.append(bar);
+    if(w.resetsAt>0)div.append(el('div',w.resetsAt<=now?'이전 값 · 갱신 대기':new Date(w.resetsAt).toLocaleString('ko-KR')+' 리셋','small quota-reset'));
+   }
+  }
+  target.append(div);
+ }
+}
 function updateFollow(panel){const b=panel.querySelector('.follow-latest');b.textContent=panel._follow?'최신 따라가는 중':panel._hasNew?'새 답변 · 맨 아래로':'최신 답변 따라가기';b.setAttribute('aria-pressed',String(panel._follow));b.classList.toggle('has-new',!!panel._hasNew)}
 let fullLog=false;try{fullLog=localStorage.getItem('session-desk:full-log')==='1'}catch{}
 let panelView='chat';try{if(localStorage.getItem('session-desk:view')==='raw')panelView='raw'}catch{}

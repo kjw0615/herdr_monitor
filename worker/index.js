@@ -1,6 +1,6 @@
 import { HTML as RAW_HTML } from './page.js';
 import {readFileSync} from 'node:fs';
-import {mergeUsage} from '../shared/usage-state.mjs';
+import {mergeUsage,USAGE_PROVIDERS} from '../shared/usage-state.mjs';
 import {userFiles,pendingFiles,agentFileResult} from './file-api.mjs';
 // Vercel adaptation: BASE_CSS is inlined once; pageHtml() prefixes every absolute path with the project basePath.
 const BASE_CSS=readFileSync(new URL('../web/base.css',import.meta.url),'utf8');
@@ -49,7 +49,7 @@ async function currentScreen(bucket,s,projectKey){if(s.state!=='live')return s;c
  const win=same&&newer.transcript.seq!==s.transcript.seq?newer.transcript.seq>s.transcript.seq:newerTime;return win?{...s,...newer,transcript:newer.transcript}:s}
 async function captureReceipt(bucket,id,s){if(!UUID.test(id||''))return null;const receipt=await read(bucket,'captures/'+id);return receipt?.sessionId===s.id&&receipt.createdMs===s.createdMs?receipt:null}
 async function requestScreen(bucket,b){const snapshot=await read(bucket,'snapshot'),s=snapshot?.sessions.find(s=>s.id===b.sessionId);if(!UUID.test(b.id)||!s||s.state!=='live'||Date.now()-snapshot.updatedAt>30000)return json({error:'target_unavailable'},409);const requestedAt=Date.now();await put(bucket,'pending/'+b.id,{id:b.id,kind:'refresh',sessionId:s.id,sessionCreatedMs:s.createdMs,projectKey:snapshot.project?.key,createdAt:requestedAt,expiresAt:requestedAt+15000});return json({id:b.id,requestedAt})}
-function cleanUsage(u){const out={};for(const name of ['codex','claude']){let v=u?.[name];out[name]={source:String(v?.source||'').slice(0,120),observedAt:Number(v?.observedAt)||0,error:String(v?.error||'').slice(0,200),windows:(Array.isArray(v?.windows)?v.windows:[]).filter(w=>typeof w.remainingPercent==='number'&&Number.isFinite(w.remainingPercent)).slice(0,8).map(w=>({label:String(w.label).slice(0,80),remainingPercent:Math.min(100,Math.max(0,w.remainingPercent)),resetsAt:Number(w.resetsAt)||0,observedAt:Number(w.observedAt)||Number(v?.observedAt)||0}))}}return out}
+function cleanUsage(u){const out={};for(const name of USAGE_PROVIDERS){let v=u?.[name];out[name]={source:String(v?.source||'').slice(0,120),observedAt:Number(v?.observedAt)||0,error:String(v?.error||'').slice(0,200),windows:(Array.isArray(v?.windows)?v.windows:[]).filter(w=>typeof w.remainingPercent==='number'&&Number.isFinite(w.remainingPercent)).slice(0,8).map(w=>({label:String(w.label).slice(0,80),group:name==='agy'?String(w.group||'').slice(0,80):'',remainingPercent:Math.min(100,Math.max(0,w.remainingPercent)),resetsAt:Number(w.resetsAt)||0,observedAt:Number(w.observedAt)||Number(v?.observedAt)||0}))}}return out}
 export default {async fetch(req,env){try{
  const base=env.base||'',url=new URL(req.url);if(base&&url.pathname.startsWith(base))url.pathname=url.pathname.slice(base.length)||'/';const p=url.pathname,bucket=env.BUCKET;
  if(p.startsWith('/api/agent/')){

@@ -1,7 +1,12 @@
-import {spawn} from 'node:child_process';
-import {readFile} from 'node:fs/promises';
+import {execFile,spawn} from 'node:child_process';
+import {mkdir,open,readFile,rename,stat,unlink,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import {promisify} from 'node:util';
+import {mergeUsage} from './usage-state.mjs';
+
+const exec=promisify(execFile);
+export const QUOTA_TTL_MS=5*60*1000;
 
 export const CODEX_TIMEOUT_MS=15000;
 export function defaultCacheDir(){
@@ -15,6 +20,7 @@ export function windowLabel(mins,fallback){
  if(Number.isFinite(mins)&&mins>0)return mins%1440===0?(mins/1440)+'d':mins%60===0?(mins/60)+'h':mins+'m';
  return fallback;
 }
+const AGY_SRC='agy usage --json';
 const CODEX_SRC='codex app-server account/rateLimits/read';
 const unknown=(source,error,observedAt=Date.now())=>({source,observedAt,windows:[],error});
 
@@ -81,7 +87,75 @@ export async function readClaudeCache(cacheDir,now=Date.now()){
  return {source:src,observedAt,windows};
 }
 
-export async function collectUsage({codexPath,cacheDir}={}){
- const [codex,claude]=await Promise.all([queryCodex(codexPath),readClaudeCache(cacheDir)]);
- return {codex,claude};
+export function parseAgyUsage(result,observedAt=Date.now()){
+ const groups=result?.command?.data?.groups;
+ const windows=[];
+ if(result?.status==='SUCCESS'&&result?.command?.name==='usage'&&Array.isArray(groups)){
+  for(const group of groups){
+   if(typeof group?.name!=='string'||!Array.isArray(group.buckets))continue;
+   for(const bucket of group.buckets){
+    const label=bucket?.window==='5h'?'5h':bucket?.window==='weekly'?'\uC8FC\uAC04':'';
+    if(!label||!Number.isFinite(bucket?.remaining_fraction))continue;
+    const resetsAt=Date.parse(bucket.reset_time);
+    windows.push({group:group.name,label,remainingPercent:clampPct(bucket.remaining_fraction*100),resetsAt:Number.isFinite(resetsAt)?resetsAt:null});
+   }
+  }
+ }
+ return windows.length?{source:AGY_SRC,observedAt,windows}:unknown(AGY_SRC,'\uC0AC\uC6A9\uB7C9 \uBBF8\uD655\uC778',observedAt);
+}
+
+export async function queryAgy(agyPath='agy'){
+ try{
+  const {stdout}=await exec(agyPath,['usage','--json'],{windowsHide:true,timeout:15000,maxBuffer:1024*1024});
+  return parseAgyUsage(JSON.parse(stdout));
+ }catch{return unknown(AGY_SRC,'agy usage \uC870\uD68C \uC2E4\uD328')}
+}
+
+async function codexExecutable(){
+ if(process.platform!=='win32')return 'codex';
+ try{
+  const {stdout}=await exec('where.exe',['codex.exe'],{windowsHide:true,timeout:3000});
+  return stdout.split(/\r?\n/).find(line=>line.trim())?.trim();
+ }catch{return undefined}
+}
+
+async function readQuotaCache(file){
+ try{return JSON.parse(await readFile(file,'utf8'))}catch{return null}
+}
+
+// Bridges on the same PC share one cache per provider. An exclusive lock keeps
+// concurrent refreshes from calling the account endpoint more than once.
+export async function cachedQuota(name,dir,query,now=Date.now){
+ const file=path.join(dir,name+'-quota.json'),lock=file+'.lock',tmp=file+'.'+process.pid+'.tmp';
+ let cached=await readQuotaCache(file);
+ if(cached&&now()-cached.checkedAt<QUOTA_TTL_MS)return cached.result;
+ let handle;
+ try{
+  await mkdir(dir,{recursive:true});
+  const oldLock=await stat(lock).catch(()=>null);
+  if(oldLock&&Date.now()-oldLock.mtimeMs>QUOTA_TTL_MS)await unlink(lock).catch(()=>{});
+  handle=await open(lock,'wx');
+ }catch{return cached?.result}
+ try{
+  cached=await readQuotaCache(file);
+  if(cached&&now()-cached.checkedAt<QUOTA_TTL_MS)return cached.result;
+  const value=await query();
+  const result=mergeUsage({[name]:cached?.result},{[name]:value})[name];
+  await writeFile(tmp,JSON.stringify({checkedAt:now(),result}));
+  await rename(tmp,file);
+  return result;
+ }catch{return cached?.result}
+ finally{
+  await handle.close().catch(()=>{});
+  await unlink(tmp).catch(()=>{});
+  await unlink(lock).catch(()=>{});
+ }
+}
+
+export async function collectUsage({codexPath,agyPath,cacheDir=defaultCacheDir()}={}){
+ const [codex,agy]=await Promise.all([
+  cachedQuota('codex',cacheDir,async()=>queryCodex(codexPath||await codexExecutable())),
+  cachedQuota('agy',cacheDir,()=>queryAgy(agyPath)),
+ ]);
+ return {codex,agy};
 }

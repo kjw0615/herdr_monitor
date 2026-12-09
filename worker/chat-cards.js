@@ -9,6 +9,9 @@ export function parseChat(rawLines){
  const isRule=l=>/^\s*[─━═\-_]{8,}\s*$/.test(l);
  const isNote=l=>/^… .* …$/.test(l.trim());
  const isNoise=l=>/^\s*(⏵|⚠\s*ai-usage|\?\s*for shortcuts|←\s*for agents|esc to (interrupt|cancel)|Press up to edit|[▸○]\s*(Worked|Thought) for|✻|※\s*recap|[✢✳✶✽]\s|[⠀-⣿])/.test(l)
+  ||/^\s*[*·✢✳✶✻✽]\s+[A-Za-z][A-Za-z-]*(…|\.\.\.)(\s*\(.*\))?\s*$/.test(l)         // Claude 스피너: * Crystallizing… (2m 3s · …)
+  ||/^\s*(?:(?:⎿|●)\s+)?Running\s+\d+\s+[A-Za-z ]{1,30}(…|\.\.\.)(\s*\(.*\))?\s*$/.test(l)   // 진행중: Running 1 shell command…
+  ||/^\s*⎿\s+(Running|Waiting|Working|Thinking)\b[^\n]{0,60}(…|\.\.\.)(\s*\(.*\))?\s*$/.test(l)
   ||/^\s*(⎿|└)\s+Tip:/.test(l)||/^\s*●\s*\[\d{1,2}:\d{2}:\d{2}\]/.test(l)
   ||/^\s*[\w.\- ]+\s(low|medium|high|xhigh)\s*·\s/.test(l)||/\bauto\s*·\s.*\b(low|medium|high)\b/.test(l);
  const toolish=t=>/\s·\s\d+(\.\d+)?s$/.test(t)||/^(Ran|Explored|Edited|Edit|Wrote|Write|Searched|Listed|Called|Waited|Updated|Monitor|Bash|PowerShell)\b/.test(t)||/^[A-Za-z][\w.:-]*\(/.test(t);
@@ -75,21 +78,34 @@ export function parseChat(rawLines){
  for(const bm of blocks.map(parseBlock)){
   bm.forEach(m=>{m.key=keyOf(m)});
   if(!bm.length)continue;
-  // 겹치는 화면에서 가장 최근 일치 위치를 닻으로 삼고, 그 앞은 앞에, 뒤는 뒤에 이어 붙인다.
+  // 겹치는 화면 병합: 이 화면의 "가장 아래(최신)" 메시지부터 위로 올라가며 이미 가진 메시지와 일치하는 닻을 찾는다.
+  // 짧은 메시지는 바로 위 이웃도 일치할 때만 닻으로 인정해, 우연히 같은 옛 메시지에 붙어 순서가 뒤집히는 것을 막는다.
+  const confirm=(j,i)=>{
+   if(bm[j].key.length>=40)return true;
+   if(j>0){for(let k=Math.max(0,i-3);k<i;k++)if(same(out[k],bm[j-1])&&related(out[k].key,bm[j-1].key))return true;return false}
+   return i>=out.length-3;
+  };
   let anchor=-1,hit=-1;
-  for(let j=0;j<bm.length&&anchor<0;j++){
+  for(let j=bm.length-1;j>=0&&anchor<0;j--){
    for(let i=out.length-1;i>=Math.max(0,out.length-120);i--){
-    if(same(out[i],bm[j])&&related(out[i].key,bm[j].key)){anchor=j;hit=i;break}
+    if(same(out[i],bm[j])&&related(out[i].key,bm[j].key)&&confirm(j,i)){anchor=j;hit=i;break}
    }
   }
-  if(anchor<0){out.push(...bm);continue}
-  out.splice(hit,0,...bm.slice(0,anchor));
-  let from=hit+anchor;
-  for(let j=anchor;j<bm.length;j++){
+  if(anchor<0){out.push(...bm);continue}                    // 겹침이 없으면 전부 새 내용: 맨 아래에 이어 붙인다
+  if(bm[anchor].key.length>=out[hit].key.length)out[hit]=bm[anchor];
+  let from=hit+1;                                            // 닻 아래: 새 메시지는 닻 바로 뒤에 순서대로
+  for(let j=anchor+1;j<bm.length;j++){
    const m=bm[j];let h=-1;
    for(let i=from;i<out.length;i++){if(same(out[i],m)&&related(out[i].key,m.key)){h=i;break}}
    if(h>=0){if(m.key.length>=out[h].key.length)out[h]=m;from=h+1}
    else{out.splice(from,0,m);from++}
+  }
+  let to=hit;                                                // 닻 위: 아래에서 위로 거슬러 올라가며 맞추거나 끼워 넣는다
+  for(let j=anchor-1;j>=0;j--){
+   const m=bm[j];let h=-1;
+   for(let i=to-1;i>=Math.max(0,to-120);i--){if(same(out[i],m)&&related(out[i].key,m.key)){h=i;break}}
+   if(h>=0){if(m.key.length>=out[h].key.length)out[h]=m;to=h}
+   else out.splice(to,0,m);
   }
  }
  return out;

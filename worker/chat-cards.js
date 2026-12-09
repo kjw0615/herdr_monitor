@@ -111,7 +111,7 @@ export function renderChatInto(box,panel,msgs,aiLabel){
     if(open.has(key))d.open=true;
     d.addEventListener('toggle',()=>{if(d.open)open.add(key);else open.delete(key)});
     const sm=mk('summary','chat-tool-head','⚙ '+(m.head||'도구 실행'));d.append(sm);
-    if(m.text)d.append(mk('pre','chat-tool-body',m.text));
+    if(m.text)d.append(mk('div','chat-tool-body',m.text));
     nodes.push(d);continue;
    }
    const c=mk('div','chat-card chat-'+m.kind);

@@ -79,41 +79,56 @@ export function parseChat(rawLines){
   bm.forEach(m=>{m.key=keyOf(m)});
   if(!bm.length)continue;
 
-  // Match each previous card at most once, preferring exact text and recent occurrences.
+  // Match exact text first. A partial match must be next to a confirmed exact match.
   const matches=new Map();
+  const exactPositions=new Map();
   const lower=Math.max(0,out.length-120);
-  let lastMatch=-1;
+  const exact=(old,card)=>same(old,card)&&old.key===card.key;
   const hasContext=(j,i)=>{
    if(bm[j].key.length>=40)return true;
+   if(exactPositions.get(j+1)===i+1)return true;
    if(j===0)return i>=out.length-3;
-   return out.slice(Math.max(0,i-3),i).some(m=>same(m,bm[j-1])&&related(m.key,bm[j-1].key));
+   return out.slice(Math.max(0,i-3),i).some(m=>exact(m,bm[j-1]));
   };
   for(let j=bm.length-1;j>=0;j--){
-   const card=bm[j];
-   let partial=-1,hit=-1;
    for(let i=out.length-1;i>=lower;i--){
-    const old=out[i];
-    if(matches.has(i)||!same(old,card)||!hasContext(j,i))continue;
-    if(old.key===card.key){hit=i;break}
-    if(partial<0&&related(old.key,card.key))partial=i;
+    if(matches.has(i)||!exact(out[i],bm[j])||!hasContext(j,i))continue;
+    matches.set(i,j);
+    exactPositions.set(j,i);
+    break;
    }
-   if(hit<0)hit=partial;
-   if(hit<0)continue;
-   matches.set(hit,j);
-   lastMatch=Math.max(lastMatch,j);
-   if(out[hit].key.length>card.key.length)bm[j]=out[hit];
+  }
+  for(let j=0;j<bm.length;j++){
+   if(exactPositions.has(j))continue;
+   const prev=exactPositions.get(j-1),next=exactPositions.get(j+1);
+   if(prev===undefined&&next===undefined)continue;
+   const i=prev===undefined?next-1:prev+1;
+   if(i<lower||i>=out.length||matches.has(i)||(next!==undefined&&next!==i+1))continue;
+   if(same(out[i],bm[j])&&related(out[i].key,bm[j].key))matches.set(i,j);
   }
   if(!matches.size){out.push(...bm);continue}
 
-  // The current capture defines the order of the cards it contains. Keep older-only
-  // cards before their next surviving neighbor, and keep the current bottom card last.
+  // An ordered match ending inside the previous history can be a scrolled or
+  // shortened capture. Keep the known cards after it in their original order.
+  let lastMatch=-1,lastPosition=-1,ordered=true;
+  for(let i=lower;i<out.length;i++){
+   if(!matches.has(i))continue;
+   const j=matches.get(i);
+   if(j<lastMatch)ordered=false;
+   if(j>lastMatch){lastMatch=j;lastPosition=i}
+   if(out[i].key.length>bm[j].key.length)bm[j]=out[i];
+  }
+  const historyEnd=ordered&&lastMatch===bm.length-1?lastPosition+1:out.length;
+  const tail=out.slice(historyEnd);
+
+  // Keep older-only cards before their next surviving neighbor.
   const history=bm.map(()=>[]);
   let before=Math.min(lastMatch+1,bm.length-1);
-  for(let i=out.length-1;i>=0;i--){
+  for(let i=historyEnd-1;i>=0;i--){
    if(matches.has(i))before=Math.min(before,matches.get(i));
    else history[before].push(out[i]);
   }
-  out=bm.flatMap((card,i)=>[...history[i].reverse(),card]);
+  out=bm.flatMap((card,i)=>[...history[i].reverse(),card]).concat(tail);
  }
  return out;
 }

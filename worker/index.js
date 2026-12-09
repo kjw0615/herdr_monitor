@@ -1,3 +1,4 @@
+import {LOCAL_TERMINAL,SESSION_CREATE,UUID_V4 as UUID,sessionOptions} from '../shared/session-create.mjs';
 import { HTML as RAW_HTML } from './page.js';
 import {readFileSync} from 'node:fs';
 import {mergeUsage,USAGE_PROVIDERS} from '../shared/usage-state.mjs';
@@ -14,7 +15,6 @@ export function pageHtml(base=''){
   .split('/signin-with-chatgpt?returnTo=%2F').join(base+'/login?returnTo='+encodeURIComponent(base+'/'));
  htmlCache.set(base,h);return h}
 export const ROLES={'agent-1':'세션 1','agent-2':'세션 2','agent-3':'세션 3','agent-4':'세션 4','agent-5':'세션 5'};
-const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const ID=/^[a-zA-Z0-9_/-]{1,100}$/;
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY'};
 const json=(v,s=200)=>Response.json(v,{status:s,headers});
@@ -39,8 +39,32 @@ function receipts(bucket){let m=commandReceipts.get(bucket);if(!m){m=new Map();c
 function remember(bucket,id,value){const m=receipts(bucket);m.delete(id);m.set(id,{...value,until:Date.now()+600000});while(m.size>512)m.delete(m.keys().next().value)}
 async function digest(value){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));return [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 const commandHash=c=>digest(JSON.stringify([c.sessionId||c.role,String(c.text).trim(),...(c.expectedCreatedMs===undefined?[]:[c.expectedCreatedMs])]));
+async function queueSession(bucket,b,snapshot){
+ const options=sessionOptions(b);
+ if(typeof b?.id!=='string'||!UUID.test(b.id)||!options)return json({error:'세션 생성 옵션을 확인해 주세요.'},400);
+ if(!snapshot?.project?.key||b.projectKey!==snapshot.project.key)return json({error:'프로젝트 연결이 변경되었습니다.'},409);
+ const hash=await digest(JSON.stringify([SESSION_CREATE,b.projectKey,options.agent,options.displayName,options.fullAccess]));
+ const previous=await read(bucket,'pending/'+b.id),receipt=receipts(bucket).get(b.id);
+ if(previous||receipt){
+  if((receipt?.hash||previous?.requestHash)!==hash)return json({error:'ID 충돌'},409);
+  return json({id:b.id,duplicate:true});
+ }
+ const now=Date.now();
+ if(now-snapshot.updatedAt>30000)return json({error:'PC 연결을 확인해 주세요.'},409);
+ const list=await bucket.list({prefix:'pending/',limit:1000});
+ if(list.objects.length>=100)return json({error:'대기 요청 한도에 도달했습니다.'},429);
+ const pending={id:b.id,kind:SESSION_CREATE,projectKey:b.projectKey,...options,requestHash:hash,createdAt:now,expiresAt:now+600000};
+ await put(bucket,'pending/'+b.id,pending);
+ return json({id:b.id},201);
+}
+async function sessionCreationStatus(bucket,id){
+ if(typeof id!=='string'||!UUID.test(id))return json({error:'invalid_id'},400);
+ const pending=await read(bucket,'pending/'+id);
+ if(pending?.kind===SESSION_CREATE&&pending.expiresAt>Date.now())return json({id,...(pending.ack||{status:'pending'})});
+ return json({error:'not_found'},404);
+}
 async function pendingCommands(bucket){
- const list=await bucket.list({prefix:'pending/',limit:1000});const items=await Promise.all(list.objects.map(async o=>{const c=await read(bucket,o.key);if(!c)return null;if(c.expiresAt<Date.now()){await bucket.delete(o.key);return null}return c}));return items.filter(Boolean).sort((a,b)=>a.createdAt-b.createdAt).slice(0,10)
+ const list=await bucket.list({prefix:'pending/',limit:1000});const items=await Promise.all(list.objects.map(async o=>{const c=await read(bucket,o.key);if(!c)return null;if(c.expiresAt<Date.now()){await bucket.delete(o.key);return null}return c.ack?null:c}));return items.filter(Boolean).sort((a,b)=>a.createdAt-b.createdAt).slice(0,10)
 }
 async function activeViews(bucket,projectKey){const viewers=await read(bucket,'viewers')||{};const out=new Map();for(const v of Object.values(viewers))if(v.until>Date.now()&&v.projectKey===projectKey)for(const s of v.sessions||[])out.set(fingerprint(s),s);return [...out.values()].slice(0,60)}
 const summary=s=>{const{text,transcript,captureId,...rest}=s;return {...rest,summary:String(s.summary||'').slice(-180)}};
@@ -71,6 +95,14 @@ export default {async fetch(req,env){try{
   }
   if(p==='/api/agent/ack'&&UUID.test(b.id)&&['delivered','submitted','accepted','failed','uncertain'].includes(b.status)){
    const pending=await read(bucket,'pending/'+b.id),old=receipts(bucket).get(b.id);if(!pending&&!old)return json({error:'missing'},404);
+   if(pending?.kind===SESSION_CREATE){
+    if(!pending.ack){
+     const terminal=typeof b.terminal==='string'&&LOCAL_TERMINAL.test(b.terminal)?b.terminal:undefined;
+     const at=Date.now(),ack={status:b.status,at,detail:String(b.detail||'').slice(0,600),terminal};
+     await put(bucket,'pending/'+b.id,{id:b.id,kind:SESSION_CREATE,projectKey:pending.projectKey,requestHash:pending.requestHash,expiresAt:at+600000,ack});
+    }
+    return json({ok:true});
+   }
    remember(bucket,b.id,{hash:old?.hash||pending.requestHash||await commandHash(pending),ack:{status:b.status,at:Date.now(),detail:String(b.detail||'').slice(0,600)}});await bucket.delete('pending/'+b.id);return json({ok:true});
   }
   return json({error:'route'},404);
@@ -81,6 +113,7 @@ export default {async fetch(req,env){try{
  if((p==='/'||p==='/requests')&&req.method==='GET')return new Response(pageHtml(base),{headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});
  {const r=await userFiles(req,url,bucket);if(r)return r}
  if(p==='/api/screen'&&req.method==='GET'){const snapshot=await read(bucket,'snapshot'),s=snapshot?.sessions.find(s=>s.id===url.searchParams.get('sessionId'));if(!s)return json({error:'unknown_target'},404);const commandId=url.searchParams.get('commandId'),[session,ack]=await Promise.all([currentScreen(bucket,s,snapshot.project?.key),UUID.test(commandId||'')?receipts(bucket).get(commandId)?.ack||null:null]);return json({session,updatedAt:snapshot.updatedAt,ack,receipt:await captureReceipt(bucket,url.searchParams.get('captureId'),s),now:Date.now()})}
+ if(p==='/api/sessions/create'&&req.method==='GET')return sessionCreationStatus(bucket,url.searchParams.get('id'));
  if(p==='/api/state'&&req.method==='GET'){
   let snapshot=await read(bucket,'snapshot');const wanted=new Set((url.searchParams.get('visible')||'').split(',').slice(0,60));
   if(snapshot)snapshot.sessions=await Promise.all(snapshot.sessions.map(async s=>wanted.has(fingerprint(s))?currentScreen(bucket,s,snapshot.project?.key):summary(s)));
@@ -90,9 +123,10 @@ export default {async fetch(req,env){try{
   if(req.headers.get('If-None-Match')===etag)return new Response(null,{status:304,headers:extra});
   return Response.json({...value,now:Date.now()},{headers:extra})
  }
- if(req.method==='POST'&&['/api/commands','/api/seen','/api/refresh','/api/view'].includes(p)){
+ if(req.method==='POST'&&['/api/commands','/api/sessions/create','/api/seen','/api/refresh','/api/view'].includes(p)){
   if(req.headers.get('Origin')!==url.origin||!req.headers.get('Content-Type')?.startsWith('application/json'))return json({error:'origin'},403);
   const b=await body(req,14000),snapshot=await read(bucket,'snapshot');
+  if(p==='/api/sessions/create')return queueSession(bucket,b,snapshot);
   if(p==='/api/refresh')return requestScreen(bucket,b);
   if(p==='/api/view'){
    if(!UUID.test(b.viewerId)||!snapshot||b.projectKey!==snapshot.project?.key||!Array.isArray(b.sessions))return json({error:'view_identity'},400);

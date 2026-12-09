@@ -2,6 +2,7 @@ import {execFile,spawn} from 'node:child_process';
 import {mkdir,open,readFile,rename,stat,unlink,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import {pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
 import {mergeUsage} from './usage-state.mjs';
 
@@ -10,6 +11,7 @@ export const QUOTA_TTL_MS=5*60*1000;
 
 export const CODEX_TIMEOUT_MS=15000;
 export function defaultCacheDir(){
+ if(process.env.SESSION_DESK_USAGE_DIR)return process.env.SESSION_DESK_USAGE_DIR;
  const base=process.env.LOCALAPPDATA||path.join(os.homedir(),'AppData','Local');
  return path.join(base,'SessionDesk','usage');
 }
@@ -20,7 +22,8 @@ export function windowLabel(mins,fallback){
  if(Number.isFinite(mins)&&mins>0)return mins%1440===0?(mins/1440)+'d':mins%60===0?(mins/60)+'h':mins+'m';
  return fallback;
 }
-const AGY_SRC='agy usage --json';
+const AGY_SRC='Antigravity statusLine quota';
+const AGY_BUCKETS=[['gemini-5h','5h'],['gemini-weekly','주간']];
 const CODEX_SRC='codex app-server account/rateLimits/read';
 const unknown=(source,error,observedAt=Date.now())=>({source,observedAt,windows:[],error});
 
@@ -116,28 +119,36 @@ export async function readClaudeCache(cacheDir,now=Date.now(),aiUsageFile=defaul
  return {source:aiSrc?'claude statusLine + ai-usage cache':src,observedAt:newest,windows};
 }
 
-export function parseAgyUsage(result,observedAt=Date.now()){
- const groups=result?.command?.data?.groups;
- const windows=[];
- if(result?.status==='SUCCESS'&&result?.command?.name==='usage'&&Array.isArray(groups)){
-  for(const group of groups){
-   if(typeof group?.name!=='string'||!Array.isArray(group.buckets))continue;
-   for(const bucket of group.buckets){
-    const label=bucket?.window==='5h'?'5h':bucket?.window==='weekly'?'\uC8FC\uAC04':'';
-    if(!label||!Number.isFinite(bucket?.remaining_fraction))continue;
-    const resetsAt=Date.parse(bucket.reset_time);
-    windows.push({group:group.name,label,remainingPercent:clampPct(bucket.remaining_fraction*100),resetsAt:Number.isFinite(resetsAt)?resetsAt:null});
-   }
-  }
+async function saveAgyStatus(input,dir=defaultCacheDir(),observedAt=Date.now()){
+ if(input?.product!=='antigravity')return;
+ await mkdir(dir,{recursive:true});
+ for(const [id,label] of AGY_BUCKETS){
+  const bucket=input.quota?.[id];
+  if(bucket?.disabled||!Number.isFinite(bucket?.remaining_fraction))continue;
+  const reset=Date.parse(bucket.reset_time);
+  const window={group:'Gemini Models',label,remainingPercent:clampPct(bucket.remaining_fraction*100),resetsAt:Number.isFinite(reset)?reset:null};
+  const file=path.join(dir,'agy-'+id+'.json'),tmp=file+'.'+process.pid+'.tmp';
+  const prior=await readQuotaCache(file);
+  if(prior?.observedAt>observedAt||(prior?.remainingPercent===window.remainingPercent&&prior?.resetsAt===window.resetsAt))continue;
+  try{
+   await writeFile(tmp,JSON.stringify({...window,observedAt}));
+   await rename(tmp,file);
+  }finally{await unlink(tmp).catch(()=>{})}
  }
- return windows.length?{source:AGY_SRC,observedAt,windows}:unknown(AGY_SRC,'\uC0AC\uC6A9\uB7C9 \uBBF8\uD655\uC778',observedAt);
 }
 
-export async function queryAgy(agyPath='agy'){
- try{
-  const {stdout}=await exec(agyPath,['usage','--json'],{windowsHide:true,timeout:15000,maxBuffer:1024*1024});
-  return parseAgyUsage(JSON.parse(stdout));
- }catch{return unknown(AGY_SRC,'agy usage \uC870\uD68C \uC2E4\uD328')}
+export async function readAgyCache(dir=defaultCacheDir()){
+ const [legacy,...samples]=await Promise.all([
+  readQuotaCache(path.join(dir,'agy-quota.json')),
+  ...AGY_BUCKETS.map(([id])=>readQuotaCache(path.join(dir,'agy-'+id+'.json'))),
+ ]);
+ const windows=AGY_BUCKETS.flatMap(([,label],i)=>{
+  const sample=samples[i];
+  const prior=legacy?.result?.windows?.find(w=>w.group==='Gemini Models'&&w.label===label);
+  const w=Number.isFinite(sample?.remainingPercent)&&sample.observedAt>=(prior?.observedAt||legacy?.checkedAt||0)?sample:prior;
+  return Number.isFinite(w?.remainingPercent)?[{group:'Gemini Models',label,remainingPercent:w.remainingPercent,resetsAt:w.resetsAt,observedAt:w.observedAt||legacy?.checkedAt||0}]:[];
+ });
+ return windows.length?{source:AGY_SRC,observedAt:Math.max(...windows.map(w=>w.observedAt)),windows}:unknown(AGY_SRC,'Antigravity statusLine cache unavailable');
 }
 
 async function codexExecutable(){
@@ -181,10 +192,20 @@ export async function cachedQuota(name,dir,query,now=Date.now){
  }
 }
 
-export async function collectUsage({codexPath,agyPath,cacheDir=defaultCacheDir()}={}){
+export async function collectUsage({codexPath,cacheDir=defaultCacheDir()}={}){
  const [codex,agy]=await Promise.all([
   cachedQuota('codex',cacheDir,async()=>queryCodex(codexPath||await codexExecutable())),
-  cachedQuota('agy',cacheDir,()=>queryAgy(agyPath)),
+  readAgyCache(cacheDir),
  ]);
  return {codex,agy};
+}
+
+// Antigravity runs this hook inside an already open session and supplies JSON on stdin.
+if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href&&process.argv[2]==='--capture-agy-status'){
+ try{
+  let input='';
+  process.stdin.setEncoding('utf8');
+  for await(const chunk of process.stdin)input+=chunk;
+  await saveAgyStatus(JSON.parse(input),process.env.SESSION_DESK_USAGE_DIR||undefined);
+ }catch{/* A missing sample must not affect the terminal status bar. */}
 }

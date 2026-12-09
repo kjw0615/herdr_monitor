@@ -18,3 +18,25 @@ Vercel + Supabase 기반의 `herdr` 세션 다중 프로젝트 모니터링 대�
    node bridge/start.mjs --url https://<your-app>.vercel.app/<project-slug> --workspace <project-dir>
    ```
    (환경변수 `MONITOR_URL`, `BRIDGE_KEY`, `WORKSPACE_DIR` 사용 가능)
+
+## 안티 사용량 캐시
+
+안티 CLI의 [상태줄 설정](https://antigravity.google/docs/cli/statusline/)에서 다음 항목을
+`~/.gemini/antigravity-cli/settings.json`에 추가합니다. 아래 스크립트 경로는 배포한
+브리지의 실제 절대 경로로 바꿉니다. 기존 상태줄 명령이 있으면 그 명령이 읽는 JSON을
+캐시 명령에도 전달하도록 구성합니다.
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "node \"X:/herdr_server/herdr_monitor/bridge/usage.mjs\" --capture-agy-status",
+    "stack_with_default": true
+  }
+}
+```
+
+상태줄 설정을 적용한 안티 세션에서 한도 정보가 들어오면 브리지가 다음 동기화에서
+Gemini 5시간·주간 잔량을 읽습니다. 기본 파일 위치는 `%LOCALAPPDATA%/SessionDesk/usage`이며,
+사용자 지정 경로를 쓰면 안티 세션과 브리지에 같은 `SESSION_DESK_USAGE_DIR`를 지정합니다.
+상태줄이 아직 새 값을 보내지 않으면 마지막 관측값이 표시되며, 리셋 시각이 지나면 갱신 대기로 표시됩니다.

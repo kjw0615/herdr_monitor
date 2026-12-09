@@ -136,35 +136,11 @@ export function parseChat(rawLines){
  return out;
 }
 
-// Status words are hints from the capture. Skip code and common negated or zero-count results.
-export function chatHighlights(head,text){
- const rules=[
-  ['error','오류·실패',/\b(?:errors?|fail(?:ed|ure)|fatal)\b|오류|실패/i],
-  ['waiting','승인·확인 요청',/\b(?:approval|confirmation)\s+(?:is\s+)?(?:required|needed|requested|pending)\b|\b(?:awaiting|waiting for|requires?|needs?|request(?:ing|ed)?)\s+(?:(?:your|user)\s+)?(?:approval|confirmation)\b|\b(?:please\s+(?:approve|confirm)|(?:approve|confirm)\s*\?)|(?:승인|확인)(?:을|이)?\s*(?:요청|필요|대기|부탁|해\s*주)/i],
-  ['done','완료·통과',/\b(?:passed|completed|succeeded)\b|완료|통과/i],
- ];
- const found=new Set();
- let fence='';
- for(const line of [head,...text.split('\n')]){
-  const marker=line.trim().match(/^(\x60{3,}|~{3,})/)?.[1];
-  if(marker){if(!fence)fence=marker;else if(marker.startsWith(fence))fence='';continue}
-  if(fence)continue;
-  const prose=line.replace(/\x60[^\x60]*\x60/g,'')
-   .replace(/\b(?:0|no|without)\s+(?:errors?|failed|failures?)\b|(?:오류|실패)\s*(?:없|0\s*건)|\b(?:errors?|failed|failures?)\s*:\s*0\b/gi,'')
-   .replace(/\b(?:not|never|0)\s+(?:yet\s+)?(?:passed|completed|succeeded)\b|(?:완료|통과)\s*(?:전(?:\s|$)|예정|하지\s*않)|\b(?:approval|confirmation)\s+(?:is\s+)?not\s+(?:required|needed)\b/gi,'');
-  for(const [kind,,pattern] of rules)if(pattern.test(prose))found.add(kind);
- }
- return rules.filter(([kind])=>found.has(kind)).map(([kind,label])=>[kind,label]);
-}
-
 export function renderChatInto(box,panel,msgs,aiLabel){
  const MAX=60;
  const open=panel._chatOpen||(panel._chatOpen=new Set());
  const mk=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n};
  const nodes=[];
- const addHighlights=(header,m)=>{
-  for(const [kind,label] of chatHighlights(m.head,m.text))header.append(mk('span','chat-chip chat-chip-'+kind,label));
- };
  if(!msgs.length){nodes.push(mk('div','chat-empty','아직 구분할 대화가 없습니다. 원문 보기에서 화면을 확인하세요.'))}
  else{
   const shown=msgs.slice(-MAX);
@@ -175,16 +151,13 @@ export function renderChatInto(box,panel,msgs,aiLabel){
     const d=document.createElement('details');d.className='chat-card chat-tool';
     if(open.has(key))d.open=true;
     d.addEventListener('toggle',()=>{if(d.open)open.add(key);else open.delete(key)});
-    const sm=mk('summary','chat-tool-head','⚙ '+(m.head||'도구 실행'));d.append(sm);addHighlights(sm,m);
+    const sm=mk('summary','chat-tool-head','⚙ '+(m.head||'도구 실행'));d.append(sm);
     if(m.text)d.append(mk('div','chat-tool-body',m.text));
     nodes.push(d);continue;
    }
    const c=mk('div','chat-card chat-'+m.kind);
    const who=m.kind==='user'?(m.via||'사용자 지시'):m.kind==='hc'?('hc 메시지'+(m.from?' · '+m.from:'')):(aiLabel||'AI');
-   const header=mk('div','chat-who');
-   header.append(mk('span','chat-author',who));
-   addHighlights(header,m);
-   c.append(header,mk('div','chat-text',m.text));
+   c.append(mk('div','chat-who',who),mk('div','chat-text',m.text));
    nodes.push(c);
   }
  }
@@ -192,20 +165,13 @@ export function renderChatInto(box,panel,msgs,aiLabel){
  box.replaceChildren(...nodes);
 }
 
-export const CHAT_SCRIPT=[parseChat,chatHighlights,renderChatInto].map(f=>f.toString()).join('\n');
+export const CHAT_SCRIPT=[parseChat,renderChatInto].map(f=>f.toString()).join('\n');
 
 export const CHAT_CSS=String.raw`
 .view-tabs{display:inline-flex;gap:0;border:1px solid var(--line);border-radius:8px;overflow:hidden}.view-tabs button{border:0;border-radius:0;background:transparent;color:var(--ink);padding:5px 11px;font-size:12px}.view-tabs button[aria-pressed="true"]{background:var(--green);color:var(--primary-ink,#fff);font-weight:650}
 .session-panel .terminal.chatview{white-space:normal;overflow-wrap:anywhere;font:13px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column;gap:10px}
 .chat-card{border-radius:10px;padding:10px 13px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);color:#e6ede6;max-width:100%}
-.chat-who{display:flex;flex-wrap:wrap;align-items:center;gap:3px 6px;font-size:11px;font-weight:700;letter-spacing:.3px;margin-bottom:4px}
-.chat-author{opacity:.75}
-.chat-chip{display:inline-block;margin-inline-start:4px;padding:1px 6px;border-radius:999px;background:var(--chat-chip-bg);color:var(--chat-chip-ink);font:600 10px/1.5 system-ui,sans-serif;letter-spacing:0;white-space:nowrap;vertical-align:middle}
-.chat-who .chat-chip{margin-inline-start:0}
-.chat-chip-error{--chat-chip-bg:rgba(214,68,58,.16);--chat-chip-ink:#ffb6ad}
-.chat-chip-waiting{--chat-chip-bg:rgba(224,138,30,.16);--chat-chip-ink:#f3cd86}
-.chat-chip-done{--chat-chip-bg:rgba(63,143,120,.2);--chat-chip-ink:#ade3cf}
-.chat-tool:has(.chat-chip) .chat-tool-head{white-space:normal;overflow-wrap:anywhere}
+.chat-who{font-size:11px;font-weight:700;letter-spacing:.3px;margin-bottom:4px;opacity:.75}
 .chat-text{white-space:pre-wrap;overflow-wrap:anywhere}
 .chat-user{align-self:flex-end;background:rgba(115,160,95,.28);border-color:rgba(160,205,130,.45);max-width:92%}
 .chat-ai{align-self:flex-start;max-width:96%}

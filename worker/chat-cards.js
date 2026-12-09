@@ -26,11 +26,19 @@ export function parseChat(rawLines){
    return body?[{kind:'user',via:'모니터 요청',head:'',text:body}]:[];
   }
   const msgs=[];let cur=null,blank=false;
+  // 맨 아래 입력창의 제출 전 초안: 마지막 프롬프트 줄이고 그 뒤에 AI 출력(●/⎿)이 없으면 카드로 만들지 않는다.
+  const PROMPT=/^(?:❯|›|>)(?:\s|$)/;
+  let lastPrompt=-1;
+  clean.forEach((l,i)=>{if(PROMPT.test(l))lastPrompt=i});
+  const outputAfter=lastPrompt>=0&&clean.slice(lastPrompt+1).some(l=>/^\s*[●•⎿└]\s/.test(l)&&!isNoise(l));
+  let draft=false,idx=-1;
   const start=(kind,text,extra)=>{cur={kind,lines:[text],...extra};msgs.push(cur);blank=false};
   for(const l of clean){
+   idx++;
    if(isNote(l))continue;
-   if(isRule(l)){cur=null;blank=false;continue}
+   if(isRule(l)){cur=null;blank=false;draft=false;continue}
    if(isNoise(l))continue;
+   if(draft)continue;
    if(!l.trim()){if(cur)blank=true;continue}
    let m;
    const sysT=l.replace(/^\s*(?:[●•⎿└]\s*)?/,'');
@@ -40,6 +48,7 @@ export function parseChat(rawLines){
     if(!text.trim()||/^(Ask |Type your message|Try ")/.test(text)){cur=null;blank=false;continue}
     const h=text.match(/^<hc from="?([^">\s]+)"?[^>]*>(.*)$/);
     if(h){const open=!h[2].includes('</hc>');start('hc',h[2].replace('</hc>','').trim(),{from:h[1],open})}
+    else if(idx===lastPrompt&&!outputAfter){draft=true;cur=null;blank=false}
     else start('user',text);
     continue;
    }
@@ -109,6 +118,9 @@ export function parseChat(rawLines){
    if(i<lower||i>=out.length||matches.has(i)||(next!==undefined&&next!==i+1))continue;
    if(same(out[i],bm[j])&&related(out[i].key,bm[j].key))matches.set(i,j);
   }
+  // 입력 중 초안이 자라는 경우: 기록 끝의 사용자 카드가 새 캡처 끝 사용자 카드의 앞부분/연장이면 교체한다.
+  const lastOld=out[out.length-1],lastNew=bm[bm.length-1];
+  if(lastOld&&lastNew&&lastOld.kind==='user'&&lastNew.kind==='user'&&lastOld.key!==lastNew.key&&(lastNew.key.startsWith(lastOld.key)||lastOld.key.startsWith(lastNew.key))&&!matches.has(out.length-1))out.pop();
   if(!matches.size){out.push(...bm);continue}
 
   // An ordered match ending inside the previous history can be a scrolled or
@@ -122,7 +134,9 @@ export function parseChat(rawLines){
    if(out[i].key.length>bm[j].key.length)bm[j]=out[i];
   }
   const historyEnd=ordered&&lastMatch===bm.length-1?lastPosition+1:out.length;
-  const tail=out.slice(historyEnd);
+  let tail=out.slice(historyEnd);
+  // 사라진 초안 정리: 새 캡처 맨 아래가 알려진 카드로 끝나는데 기록 끝에 응답 없이 남은 사용자 카드 하나는 초안으로 보고 지운다.
+  if(ordered&&lastMatch===bm.length-1&&tail.length===1&&tail[0].kind==='user'&&!matches.has(out.length-1))tail=[];
 
   // Keep older-only cards before their next surviving neighbor.
   const history=bm.map(()=>[]);

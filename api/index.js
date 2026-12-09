@@ -49,8 +49,7 @@ function loginPage(returnTo,error=''){
 async function login(req,url,env){
  if(req.method==='GET')return loginPage(safeReturn(url.searchParams.get('returnTo')));
  if(req.method!=='POST')return json({error:'method'},405);
- const reqOrigin=req.headers.get('Origin'),host=req.headers.get('x-forwarded-host')||url.host;
- if(reqOrigin){try{if(new URL(reqOrigin).host!==host)return json({error:'origin'},403)}catch{return json({error:'origin'},403)}}
+
  const form=new URLSearchParams(await req.text());
  if(!checkPassword(form.get('password')||'',env))return loginPage(safeReturn(form.get('returnTo')),'비밀번호가 올바르지 않습니다.');
  return new Response(null,{status:303,headers:{...SEC,Location:safeReturn(form.get('returnTo')),'Set-Cookie':sessionCookie(issueSession(env),env)}});

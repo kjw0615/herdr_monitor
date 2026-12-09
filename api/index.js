@@ -9,7 +9,8 @@ import worker from '../worker/index.js';
 import {createSupabase,projectBucket,supabaseBucket,projectPrefix} from '../lib/supabase-bucket.mjs';
 import {isAuthed,checkPassword,issueSession,sessionCookie,clearCookie} from '../lib/auth.mjs';
 
-const SLUG=/^[a-z0-9][a-z0-9-]{0,39}$/;
+const SLUG=/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,59}$/;
+const toSlug=s=>String(s||'default').trim().replace(/[^a-zA-Z0-9_-]+/g,'-').replace(/^[-_]+|[-_]+$/g,'').slice(0,60)||'default';
 const RESERVED=new Set(['api','login','logout','favicon.ico']);
 const SEC={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY'};
 const json=(v,s=200,h={})=>Response.json(v,{status:s,headers:{...SEC,...h}});
@@ -61,6 +62,11 @@ export async function handle(req,env=process.env){
   if(first==='login')return login(req,url,env);
   if(first==='logout')return new Response(null,{status:303,headers:{...SEC,Location:'/','Set-Cookie':clearCookie()}});
   if(first==='api'){
+   if(parts[1]==='agent'){
+    let slug='default';
+    try{const b=await req.clone().json();slug=toSlug(b?.project?.slug||b?.project?.name||b?.projectKey)}catch{}
+    return await worker.fetch(req,{BUCKET:bucketFor(slug,env),BRIDGE_KEY:env.BRIDGE_KEY,base:'/'+slug,authed:false});
+   }
    if(!isAuthed(req,env))return json({error:'signin_required'},401);
    if(parts[1]==='projects')return json({projects:await listProjects(env)});
    return json({error:'not_found',hint:'use /<slug>/api/*'},404);

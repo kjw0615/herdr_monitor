@@ -71,42 +71,49 @@ export function parseChat(rawLines){
  for(const x of rawLines){if(x===SEP){blocks.push(curB);curB=[]}else curB.push(x)}
  blocks.push(curB);
 
- const out=[];
+ let out=[];
  const keyOf=m=>norm((m.head||'')+' '+(m.text||''));
  const same=(a,b)=>a.kind===b.kind&&(a.from||'')===(b.from||'');
  const related=(a,b)=>a===b||(Math.min(a.length,b.length)>=12&&(a.includes(b)||b.includes(a)));
  for(const bm of blocks.map(parseBlock)){
   bm.forEach(m=>{m.key=keyOf(m)});
   if(!bm.length)continue;
-  // 겹치는 화면 병합: 이 화면의 "가장 아래(최신)" 메시지부터 위로 올라가며 이미 가진 메시지와 일치하는 닻을 찾는다.
-  // 짧은 메시지는 바로 위 이웃도 일치할 때만 닻으로 인정해, 우연히 같은 옛 메시지에 붙어 순서가 뒤집히는 것을 막는다.
-  const confirm=(j,i)=>{
+
+  // Match each previous card at most once, preferring exact text and recent occurrences.
+  const matches=new Map();
+  const lower=Math.max(0,out.length-120);
+  let lastMatch=-1;
+  const hasContext=(j,i)=>{
    if(bm[j].key.length>=40)return true;
-   if(j>0){for(let k=Math.max(0,i-3);k<i;k++)if(same(out[k],bm[j-1])&&related(out[k].key,bm[j-1].key))return true;return false}
-   return i>=out.length-3;
+   if(j===0)return i>=out.length-3;
+   return out.slice(Math.max(0,i-3),i).some(m=>same(m,bm[j-1])&&related(m.key,bm[j-1].key));
   };
-  let anchor=-1,hit=-1;
-  for(let j=bm.length-1;j>=0&&anchor<0;j--){
-   for(let i=out.length-1;i>=Math.max(0,out.length-120);i--){
-    if(same(out[i],bm[j])&&related(out[i].key,bm[j].key)&&confirm(j,i)){anchor=j;hit=i;break}
+  for(let j=bm.length-1;j>=0;j--){
+   const card=bm[j];
+   let partial=-1,hit=-1;
+   for(let i=out.length-1;i>=lower;i--){
+    const old=out[i];
+    if(matches.has(i)||!same(old,card)||!hasContext(j,i))continue;
+    if(old.key===card.key){hit=i;break}
+    if(partial<0&&related(old.key,card.key))partial=i;
    }
+   if(hit<0)hit=partial;
+   if(hit<0)continue;
+   matches.set(hit,j);
+   lastMatch=Math.max(lastMatch,j);
+   if(out[hit].key.length>card.key.length)bm[j]=out[hit];
   }
-  if(anchor<0){out.push(...bm);continue}                    // 겹침이 없으면 전부 새 내용: 맨 아래에 이어 붙인다
-  if(bm[anchor].key.length>=out[hit].key.length)out[hit]=bm[anchor];
-  let from=hit+1;                                            // 닻 아래: 새 메시지는 닻 바로 뒤에 순서대로
-  for(let j=anchor+1;j<bm.length;j++){
-   const m=bm[j];let h=-1;
-   for(let i=from;i<out.length;i++){if(same(out[i],m)&&related(out[i].key,m.key)){h=i;break}}
-   if(h>=0){if(m.key.length>=out[h].key.length)out[h]=m;from=h+1}
-   else{out.splice(from,0,m);from++}
+  if(!matches.size){out.push(...bm);continue}
+
+  // The current capture defines the order of the cards it contains. Keep older-only
+  // cards before their next surviving neighbor, and keep the current bottom card last.
+  const history=bm.map(()=>[]);
+  let before=Math.min(lastMatch+1,bm.length-1);
+  for(let i=out.length-1;i>=0;i--){
+   if(matches.has(i))before=Math.min(before,matches.get(i));
+   else history[before].push(out[i]);
   }
-  let to=hit;                                                // 닻 위: 아래에서 위로 거슬러 올라가며 맞추거나 끼워 넣는다
-  for(let j=anchor-1;j>=0;j--){
-   const m=bm[j];let h=-1;
-   for(let i=to-1;i>=Math.max(0,to-120);i--){if(same(out[i],m)&&related(out[i].key,m.key)){h=i;break}}
-   if(h>=0){if(m.key.length>=out[h].key.length)out[h]=m;to=h}
-   else out.splice(to,0,m);
-  }
+  out=bm.flatMap((card,i)=>[...history[i].reverse(),card]);
  }
  return out;
 }

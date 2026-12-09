@@ -51,7 +51,7 @@ async function captureReceipt(bucket,id,s){if(!UUID.test(id||''))return null;con
 async function requestScreen(bucket,b){const snapshot=await read(bucket,'snapshot'),s=snapshot?.sessions.find(s=>s.id===b.sessionId);if(!UUID.test(b.id)||!s||s.state!=='live'||Date.now()-snapshot.updatedAt>30000)return json({error:'target_unavailable'},409);const requestedAt=Date.now();await put(bucket,'pending/'+b.id,{id:b.id,kind:'refresh',sessionId:s.id,sessionCreatedMs:s.createdMs,projectKey:snapshot.project?.key,createdAt:requestedAt,expiresAt:requestedAt+15000});return json({id:b.id,requestedAt})}
 function cleanUsage(u){const out={};for(const name of ['codex','claude']){let v=u?.[name];out[name]={source:String(v?.source||'').slice(0,120),observedAt:Number(v?.observedAt)||0,error:String(v?.error||'').slice(0,200),windows:(Array.isArray(v?.windows)?v.windows:[]).filter(w=>typeof w.remainingPercent==='number'&&Number.isFinite(w.remainingPercent)).slice(0,8).map(w=>({label:String(w.label).slice(0,80),remainingPercent:Math.min(100,Math.max(0,w.remainingPercent)),resetsAt:Number(w.resetsAt)||0,observedAt:Number(w.observedAt)||Number(v?.observedAt)||0}))}}return out}
 export default {async fetch(req,env){try{
- const base=env.base||'',url=new URL(req.url);url.pathname=url.pathname.slice(base.length)||'/';const p=url.pathname,bucket=env.BUCKET;
+ const base=env.base||'',url=new URL(req.url);if(base&&url.pathname.startsWith(base))url.pathname=url.pathname.slice(base.length)||'/';const p=url.pathname,bucket=env.BUCKET;
  if(p.startsWith('/api/agent/')){
   if(!env.BRIDGE_KEY||req.headers.get('X-Bridge-Key')!==env.BRIDGE_KEY)return json({error:'unauthorized'},401);
   if(req.method!=='POST')return json({error:'method'},405);

@@ -21,7 +21,7 @@ const json=(v,s=200)=>Response.json(v,{status:s,headers});
 const read=async(b,k)=>{const o=await b.get(k);return o?o.json():null};
 const put=(b,k,v)=>b.put(k,JSON.stringify(v),{httpMetadata:{contentType:'application/json'}});
 async function body(req,max=2500000){const t=await req.text();if(t.length>max)throw Error('too_large');return JSON.parse(t)}
-const PUBLIC=new Set(['/','/api/state','/api/screen','/api/commands','/api/seen','/api/refresh','/api/view']);
+const PUBLIC=new Set(['/','/api/state','/api/screen','/api/seen','/api/refresh','/api/view']);
 const fingerprint=s=>s.id+':'+s.createdMs;
 const TR_REASON=new Set(['','lines','chars','single','line']),TR_DELIVERY=new Set(['','sending','submitted','accepted','uncertain','failed']);
 const uint=(v,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(v)&&v>=0&&v<=max;
@@ -38,7 +38,7 @@ const commandReceipts=new WeakMap();
 function receipts(bucket){let m=commandReceipts.get(bucket);if(!m){m=new Map();commandReceipts.set(bucket,m)}for(const[k,v]of m)if(v.until<Date.now())m.delete(k);return m}
 function remember(bucket,id,value){const m=receipts(bucket);m.delete(id);m.set(id,{...value,until:Date.now()+600000});while(m.size>512)m.delete(m.keys().next().value)}
 async function digest(value){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));return [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('')}
-const commandHash=c=>digest(JSON.stringify([c.sessionId||c.role,String(c.text).trim()]));
+const commandHash=c=>digest(JSON.stringify([c.sessionId||c.role,String(c.text).trim(),...(c.expectedCreatedMs===undefined?[]:[c.expectedCreatedMs])]));
 async function pendingCommands(bucket){
  const list=await bucket.list({prefix:'pending/',limit:1000});const items=await Promise.all(list.objects.map(async o=>{const c=await read(bucket,o.key);if(!c)return null;if(c.expiresAt<Date.now()){await bucket.delete(o.key);return null}return c}));return items.filter(Boolean).sort((a,b)=>a.createdAt-b.createdAt).slice(0,10)
 }
@@ -59,16 +59,15 @@ export default {async fetch(req,env){try{
    if(p==='/api/agent/diagnostics'){const snapshot=await read(bucket,'snapshot');if(snapshot)snapshot.sessions=await Promise.all(snapshot.sessions.map(s=>currentScreen(bucket,s,snapshot.project?.key)));return json({snapshot,history:[]})}
    if(p==='/api/agent/request-screen')return requestScreen(bucket,b);
    if(p==='/api/agent/screen-state'){const snapshot=await read(bucket,'snapshot'),s=snapshot?.sessions.find(s=>s.id===b.sessionId);return s?json({session:await currentScreen(bucket,s,snapshot.project?.key),receipt:await captureReceipt(bucket,b.captureId,s)}):json({error:'unknown_target'},404)}
-   if(p==='/api/agent/pending'||p==='/api/agent/work'){const items=await pendingCommands(bucket);return json({now:Date.now(),pending:items.length>0,...(p.endsWith('/work')?{visible:await activeViews(bucket,b.projectKey),fileRequests:await pendingFiles(bucket,typeof b.projectKey==='string'?b.projectKey:''),commands:items.filter(c=>c.kind!=='refresh'),captures:items.filter(c=>c.kind==='refresh'),grants:items.some(c=>c.kind!=='refresh')?await read(bucket,'grants')||{}:{}}:{})})}
+   if(p==='/api/agent/pending'||p==='/api/agent/work'){const items=await pendingCommands(bucket);return json({now:Date.now(),pending:items.length>0,...(p.endsWith('/work')?{visible:await activeViews(bucket,b.projectKey),fileRequests:await pendingFiles(bucket,typeof b.projectKey==='string'?b.projectKey:''),commands:items.filter(c=>c.kind!=='refresh'),captures:items.filter(c=>c.kind==='refresh')}:{})})}
    if(p==='/api/agent/screen'){const snapshot=await read(bucket,'snapshot'),s=snapshot?.sessions.find(s=>s.id===b.sessionId);if(!s||s.state!=='live'||s.createdMs!==b.createdMs||snapshot.project?.key!==b.projectKey)return json({error:'target_changed'},409);const screenText=String(b.text||'').slice(-48000),tr=cleanTranscript(b.transcript,screenText),prevScreen=await read(bucket,'screens/'+fingerprint(s));if(!staleTr(prevScreen?.transcript,tr))await put(bucket,'screens/'+fingerprint(s),{projectKey:b.projectKey,text:screenText,...(tr?{transcript:tr}:{}),status:String(b.status||'').slice(0,80),completionId:String(b.completionId||'').slice(0,180),screenUpdatedAt:Number(b.screenUpdatedAt)||Date.now(),captureId:UUID.test(b.captureId||'')?b.captureId:''});if(UUID.test(b.captureId||'')){await put(bucket,'captures/'+b.captureId,{captureId:b.captureId,sessionId:s.id,createdMs:s.createdMs,screenUpdatedAt:Number(b.screenUpdatedAt)||Date.now()});const queued=await read(bucket,'pending/'+b.captureId);if(queued?.kind==='refresh'&&queued.sessionId===s.id)await bucket.delete('pending/'+b.captureId)}return json({ok:true})}
   {const r=await agentFileResult(p,b,bucket);if(r)return r}
   if(p==='/api/agent/sync'){
-   const grants=await read(bucket,'grants')||{};
    const prevSnap=await read(bucket,'snapshot'),prevByFp=new Map((prevSnap?.sessions||[]).map(x=>[fingerprint(x),x]));
-   const sessions=(Array.isArray(b.sessions)?b.sessions:[]).slice(0,60).filter(s=>s&&ID.test(s.id||s.address)).map(s=>{const id=s.id||s.address;const v={id,address:id,role:String(s.role||s.name||id).slice(0,100),name:String(s.name||s.role||id).slice(0,100),label:String(s.label||ROLES[s.role]||s.name||id).slice(0,120),agent:['codex','claude','antigravity'].includes(s.agent)?s.agent:'unknown',createdMs:Number(s.createdMs)||0,state:String(s.state||'unknown').slice(0,30),status:String(s.status||'').slice(0,80),completionId:String(s.completionId||'').slice(0,180),text:String(s.text||'').slice(-48000),turn:Number(s.turn)||0,cols:Math.min(500,Math.max(0,Math.floor(Number(s.cols))||0)),screenUpdatedAt:Number(s.screenUpdatedAt)||0,baseCanSend:!!(s.baseCanSend??s.canSend??ROLES[s.role])};const old=prevByFp.get(fingerprint(v));if(!Object.hasOwn(s,'text')&&old){v.text=old.text;v.transcript=old.transcript;v.screenUpdatedAt=old.screenUpdatedAt}v.summary=Object.hasOwn(s,'text')?String(s.text||'').split(/\r?\n/).filter(x=>x.trim()).slice(-2).join(' ').slice(-180):old?.summary||'';const tr=cleanTranscript(s.transcript,v.text);if(tr&&staleTr(old?.transcript,tr)){v.text=old.text;v.transcript=old.transcript;v.screenUpdatedAt=old.screenUpdatedAt}else if(tr)v.transcript=tr;return {...v,canSend:v.baseCanSend||grants[fingerprint(v)]===true}});
+   const sessions=(Array.isArray(b.sessions)?b.sessions:[]).slice(0,60).filter(s=>s&&ID.test(s.id||s.address)).map(s=>{const id=s.id||s.address;const v={id,address:id,role:String(s.role||s.name||id).slice(0,100),name:String(s.name||s.role||id).slice(0,100),label:String(s.label||ROLES[s.role]||s.name||id).slice(0,120),agent:['codex','claude','antigravity'].includes(s.agent)?s.agent:'unknown',createdMs:Number(s.createdMs)||0,state:String(s.state||'unknown').slice(0,30),status:String(s.status||'').slice(0,80),completionId:String(s.completionId||'').slice(0,180),text:String(s.text||'').slice(-48000),turn:Number(s.turn)||0,cols:Math.min(500,Math.max(0,Math.floor(Number(s.cols))||0)),screenUpdatedAt:Number(s.screenUpdatedAt)||0};const old=prevByFp.get(fingerprint(v));if(!Object.hasOwn(s,'text')&&old){v.text=old.text;v.transcript=old.transcript;v.screenUpdatedAt=old.screenUpdatedAt}v.summary=Object.hasOwn(s,'text')?String(s.text||'').split(/\r?\n/).filter(x=>x.trim()).slice(-2).join(' ').slice(-180):old?.summary||'';const tr=cleanTranscript(s.transcript,v.text);if(tr&&staleTr(old?.transcript,tr)){v.text=old.text;v.transcript=old.transcript;v.screenUpdatedAt=old.screenUpdatedAt}else if(tr)v.transcript=tr;return {...v,canSend:v.agent!=='unknown'}});
      await put(bucket,'snapshot',{updatedAt:Date.now(),sessions,usage:mergeUsage(prevSnap?.usage,cleanUsage(b.usage)),project:{name:String(b.project?.name||'workspace').slice(0,100),key:String(b.project?.key||'legacy').slice(0,100)},version:2});
    const commands=await pendingCommands(bucket);
-   return json({now:Date.now(),commands:commands.filter(c=>c.kind!=='refresh'),captures:commands.filter(c=>c.kind==='refresh'),grants});
+   return json({now:Date.now(),commands:commands.filter(c=>c.kind!=='refresh'),captures:commands.filter(c=>c.kind==='refresh')});
   }
   if(p==='/api/agent/ack'&&UUID.test(b.id)&&['delivered','submitted','accepted','failed','uncertain'].includes(b.status)){
    const pending=await read(bucket,'pending/'+b.id),old=receipts(bucket).get(b.id);if(!pending&&!old)return json({error:'missing'},404);
@@ -77,7 +76,7 @@ export default {async fetch(req,env){try{
   return json({error:'route'},404);
  }
  const authed=!!env.authed;
- // 비로그인은 모니터링 화면 보기와 작업 전달만 허용한다. 파일 API·요청파일 화면·세션 전달 허용(permissions)은 로그인 필수이며 여기서 서버측으로 강제한다.
+ // Work delivery and file routes require the authenticated project session.
  if(!authed&&!PUBLIC.has(p))return p.startsWith('/api/')?json({error:'signin_required'},401):Response.redirect(url.origin+base+'/login?returnTo='+encodeURIComponent(base+p),302);
  if((p==='/'||p==='/requests')&&req.method==='GET')return new Response(pageHtml(base),{headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});
  {const r=await userFiles(req,url,bucket);if(r)return r}
@@ -91,7 +90,7 @@ export default {async fetch(req,env){try{
   if(req.headers.get('If-None-Match')===etag)return new Response(null,{status:304,headers:extra});
   return Response.json({...value,now:Date.now()},{headers:extra})
  }
- if(req.method==='POST'&&['/api/commands','/api/permissions','/api/seen','/api/refresh','/api/view'].includes(p)){
+ if(req.method==='POST'&&['/api/commands','/api/seen','/api/refresh','/api/view'].includes(p)){
   if(req.headers.get('Origin')!==url.origin||!req.headers.get('Content-Type')?.startsWith('application/json'))return json({error:'origin'},403);
   const b=await body(req,14000),snapshot=await read(bucket,'snapshot');
   if(p==='/api/refresh')return requestScreen(bucket,b);
@@ -111,14 +110,10 @@ export default {async fetch(req,env){try{
   const s=snapshot?.sessions.find(s=>b.sessionId?s.id===b.sessionId:s.role===b.role);
   if(!snapshot||Date.now()-snapshot.updatedAt>30000||!s||s.state!=='live')return json({error:'PC 연결과 대상 세션을 확인해 주세요.'},409);
   if(p==='/api/seen'){if(!b.completionId||b.completionId!==s.completionId||s.status!=='done')return json({error:'응답이 변경되었습니다.'},409);await put(bucket,'seen/'+fingerprint(s),{completionId:b.completionId,seenAt:Date.now()});return json({ok:true})}
-  const grants=await read(bucket,'grants')||{};
-  if(p==='/api/permissions'){
-   if(typeof b.allowed!=='boolean'||s.agent==='unknown')return json({error:'허용할 수 없는 대상입니다.'},400);
-   grants[fingerprint(s)]=b.allowed;await put(bucket,'grants',grants);s.canSend=s.baseCanSend||b.allowed;await put(bucket,'snapshot',snapshot);return json({ok:true});
-  }
-  if(!(s.baseCanSend||grants[fingerprint(s)]===true))return json({error:'먼저 이 세션의 작업 전달을 허용해 주세요.'},403);
+  if(!['codex','claude','antigravity'].includes(s.agent))return json({error:'작업을 전달할 수 없는 세션입니다.'},403);
+  if(b.expectedCreatedMs!==undefined&&b.expectedCreatedMs!==s.createdMs)return json({error:'대상 세션이 변경되었습니다.'},409);
   const list=await bucket.list({prefix:'pending/',limit:1000});if(list.objects.length>=100)return json({error:'대기 요청 한도에 도달했습니다.'},429);
-  const c={requestHash:await commandHash(b),id:b.id,role:s.role,sessionId:s.id,sessionName:s.name,sessionCreatedMs:s.createdMs,projectKey:snapshot.project?.key||'legacy',label:s.label,text:b.text.trim(),createdAt:Date.now(),expiresAt:Date.now()+600000};await put(bucket,'pending/'+b.id,c);remember(bucket,b.id,{hash:c.requestHash});return json({id:b.id},201);
+  const c={requestHash:await commandHash(b),expectedCreatedMs:b.expectedCreatedMs,id:b.id,role:s.role,sessionId:s.id,sessionName:s.name,sessionCreatedMs:s.createdMs,projectKey:snapshot.project?.key||'legacy',label:s.label,text:b.text.trim(),createdAt:Date.now(),expiresAt:Date.now()+600000};await put(bucket,'pending/'+b.id,c);remember(bucket,b.id,{hash:c.requestHash});return json({id:b.id},201);
  }
  return json({error:'not_found'},404);
  }catch{return json({error:'요청 처리 실패. 잠시 후 다시 시도해 주세요.'},500)}}};

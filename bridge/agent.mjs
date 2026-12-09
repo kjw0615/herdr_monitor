@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-import {discover,samePath,detectAgent} from './discovery.mjs';
+import {discover,samePath,matchesSession} from './discovery.mjs';
 import {deliver,mailboxEntry as entry} from './delivery.mjs';
 import {collectUsage,readClaudeCache,defaultCacheDir} from './usage.mjs';
 import {mergeUsage} from './usage-state.mjs';
@@ -61,7 +61,7 @@ export async function runBridge(config){
   await call('/api/agent/screen',{projectKey:key,sessionId:t.id,createdMs:t.createdMs,...screen,captureId,screenUpdatedAt:Date.now()});sentHashes.set(fp,hash)};
  console.log('Bridge started for '+(config.projectName||path.basename(workspace))+'; dynamic project sessions.');
  const syncScreens=async()=>{
-  sessions=await discover({hcCall,workspace,controlNames:config.controlNames||[],visible});for(const s of sessions){redactSession(s);if(s.state==='live'&&typeof s.text==='string'&&s.text){store.addCapture(tkey(s),s.text,{observedAt:Number(s.screenUpdatedAt)||Date.now()});const r=store.render(tkey(s));if(r){s.text=r.text;s.transcript=r.transcript}}}store.prune(new Set(sessions.map(s=>store.keyOf(tkey(s)))));const alive=new Set(sessions.map(identity));for(const fp of sentHashes.keys())if(!alive.has(fp))sentHashes.delete(fp);
+  sessions=await discover({hcCall,workspace,visible});for(const s of sessions){redactSession(s);if(s.state==='live'&&typeof s.text==='string'&&s.text){store.addCapture(tkey(s),s.text,{observedAt:Number(s.screenUpdatedAt)||Date.now()});const r=store.render(tkey(s));if(r){s.text=r.text;s.transcript=r.transcript}}}store.prune(new Set(sessions.map(s=>store.keyOf(tkey(s)))));const alive=new Set(sessions.map(identity));for(const fp of sentHashes.keys())if(!alive.has(fp))sentHashes.delete(fp);
   if(!codexPath){const c=sessions.find(s=>s.agent==='codex');if(c){const g=JSON.parse(await hcCall(['get',c.id]));codexPath=g.argv?.[0]}}
   if(!usagePending&&Date.now()-usageAt>=60000){usagePending=true;usageAt=Date.now();collectUsage({codexPath,cacheDir:config.usageDir||defaultCacheDir()}).then(v=>{usage=mergeUsage(usage,v)}).finally(()=>{usagePending=false})}
   usage=mergeUsage(usage,{claude:await readClaudeCache(config.usageDir||defaultCacheDir())});
@@ -72,7 +72,7 @@ export async function runBridge(config){
  for(;;){try{
   if(Date.now()>=nextSync&&!syncPending){syncPending=true;syncScreens().catch(e=>console.log('Screen sync retry:',redact(e.message))).finally(()=>{syncPending=false})}
   const work=await call('/api/agent/work',{projectKey:key}),receivedAt=Date.now();
-  const {commands,captures=[],grants={},fileRequests=[]}=work,refreshed=new Set();
+  const {commands,captures=[],fileRequests=[]}=work,refreshed=new Set();
   const nextVisible=new Set((work.visible||[]).map(identity));if([...nextVisible].sort().join('|')!==[...visible].sort().join('|'))nextSync=0;visible=nextVisible;
   if(first){console.log('First sync accepted: '+sessions.length+' role sessions.');first=false}
   for(const c of commands||[]){
@@ -80,18 +80,20 @@ export async function runBridge(config){
    if(!recent.get(c.id)){
     if(!Number.isFinite(c.createdAt)||c.createdAt<commandEpoch){recent.set(c.id,{status:'uncertain',detail:'bridge 시작 전 대기 요청은 재전달하지 않습니다. 대상 확인 후 새 ID로 요청하세요.',at:Date.now()})}else{
     const t=sessions.find(t=>c.sessionId?t.id===c.sessionId:t.name===c.role);
-    const allowed=t&&(t.baseCanSend||grants[t.id+':'+t.createdMs]===true);
-    if(!t||!allowed||(c.projectKey&&c.projectKey!=='legacy'&&c.projectKey!==key)||(c.sessionCreatedMs&&c.sessionCreatedMs!==t.createdMs)){
-     recent.set(c.id,{status:'failed',detail:'프로젝트·세션 식별 또는 작업 전달 허용을 확인하지 못했습니다.',at:Date.now()});
+    if(!t||c.projectKey!==key||c.sessionCreatedMs!==t.createdMs){
+     recent.set(c.id,{status:'failed',detail:'프로젝트 또는 대상 세션을 확인하지 못했습니다.',at:Date.now()});
     }else{
      const g=JSON.parse(await hcCall(['get',t.id]));
-     if(!samePath(g.cwd,workspace)||g.name!==t.name||Number(g.created_ms)!==t.createdMs||!detectAgent(g.foreground?.name||g.argv?.[0]))throw Error('Target changed');
-     recent.set(c.id,{status:'uncertain',detail:'전달 도중 중단 가능성. 자동 재전송하지 않습니다.',at:Date.now()});
-     following.set(t.id,{target:t,until:Date.now()+60000});
-     store.addRequest(tkey(t),{commandId:c.id,text:redact(c.text),prompt:t.agent==='claude'?'message.md 확인':c.text,via:t.agent==='claude'?'message.md 경유':''});
-     try{recent.set(c.id,{...await deliver({command:c,target:t,hcCall,workspace,onScreen:async screen=>{await publishScreen(t,{...screen,captureId:c.id});refreshed.add(t.id)}}),at:Date.now()})}catch{recent.set(c.id,{status:'uncertain',detail:'일부 전달됐을 수 있습니다. 해당 세션과 message.md를 확인하세요.',at:Date.now()})}
-     store.setDelivery(tkey(t),c.id,recent.get(c.id).status);
-     console.log('Command '+c.id+' '+recent.get(c.id).status);
+     if(!matchesSession(g,t,workspace)){
+      recent.set(c.id,{status:'failed',detail:'대상 세션이 변경되었습니다.',at:Date.now()});
+     }else{
+      recent.set(c.id,{status:'uncertain',detail:'전달 도중 중단 가능성. 자동 재전송하지 않습니다.',at:Date.now()});
+      following.set(t.id,{target:t,until:Date.now()+60000});
+      store.addRequest(tkey(t),{commandId:c.id,text:redact(c.text),prompt:t.agent==='claude'?'message.md 확인':c.text,via:t.agent==='claude'?'message.md 경유':''});
+      try{recent.set(c.id,{...await deliver({command:c,target:t,hcCall,workspace,onScreen:async screen=>{await publishScreen(t,{...screen,captureId:c.id});refreshed.add(t.id)}}),at:Date.now()})}catch{recent.set(c.id,{status:'uncertain',detail:'일부 전달됐을 수 있습니다. 해당 세션과 message.md를 확인하세요.',at:Date.now()})}
+      store.setDelivery(tkey(t),c.id,recent.get(c.id).status);
+      console.log('Command '+c.id+' '+recent.get(c.id).status);
+     }
     }
    }
    }
@@ -104,7 +106,7 @@ export async function runBridge(config){
    await call('/api/agent/files-result',{id:c?.id,projectKey:key,...out});
   }
   for(const c of captures){console.log('Capture request '+c.id+' for '+c.sessionId);const t=sessions.find(s=>s.id===c.sessionId&&s.createdMs===c.sessionCreatedMs);if(t&&c.projectKey===key)following.set(t.id,{target:t,until:Date.now()+60000,captureId:c.id})}
-  for(const[id,follow]of following){if(Date.now()>follow.until||(!visible.has(identity(follow.target))&&!follow.captureId)){following.delete(id);continue}if(refreshed.has(id)&&!follow.captureId)continue;const t=follow.target;try{const g=JSON.parse(await hcCall(['get',id]));if(!samePath(g.cwd,workspace)||g.name!==t.name||Number(g.created_ms)!==t.createdMs||g.state!=='live'){following.delete(id);continue}const screen=await readLatestScreen({hcCall,address:id,agent:t.agent,status:g.status?.state});await publishScreen(t,{text:screen.text||'',session:g,captureId:follow.captureId});if(follow.captureId)console.log('Capture uploaded '+follow.captureId);follow.captureId='';if(activityState(g,screen.text,t.agent).status==='working')follow.until=Date.now()+60000}catch(e){console.log('Priority screen retry:',redact(e.message))}}
+  for(const[id,follow]of following){if(Date.now()>follow.until||(!visible.has(identity(follow.target))&&!follow.captureId)){following.delete(id);continue}if(refreshed.has(id)&&!follow.captureId)continue;const t=follow.target;try{const g=JSON.parse(await hcCall(['get',id]));if(!matchesSession(g,t,workspace)){following.delete(id);continue}const screen=await readLatestScreen({hcCall,address:id,agent:t.agent,status:g.status?.state});await publishScreen(t,{text:screen.text||'',session:g,captureId:follow.captureId});if(follow.captureId)console.log('Capture uploaded '+follow.captureId);follow.captureId='';if(activityState(g,screen.text,t.agent).status==='working')follow.until=Date.now()+60000}catch(e){console.log('Priority screen retry:',redact(e.message))}}
   // Command receipts are capped by commandMemory; no disk history.
   if(failures)console.log('Connection restored');failures=0;
  }catch(e){failures++;if(failures===1||failures%12===0)console.log('Bridge retry:',redact(e.message))}

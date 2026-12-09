@@ -110,6 +110,7 @@ function setScroll(panel,p,v){if(Math.abs((p.scrollTop||0)-v)<1)return;panel._ig
 function findAnchor(p){for(const c of p.children){const top=Number(c.offsetTop)||0,h=Number(c.offsetHeight)||0;if(top+h>(p.scrollTop||0))return{id:c.dataset.lid,off:(p.scrollTop||0)-top}}return null}
 function paintPanel(panel,s){const p=panel.querySelector('pre'),key=receiptKey(s);
  if(panel.dataset.key!==key){panel.dataset.key=key;panel._follow=true;panel._hasNew=false;panel._shown=null}
+ const cols=Math.floor(Number(s.cols))||0;if(cols>=20&&cols<=500){p.style.setProperty('--tcols',String(cols));p.dataset.fit='1'}else{p.style.removeProperty('--tcols');delete p.dataset.fit}
  const lines=displayLines(s),sig=lines.map(l=>l.id+'\u0001'+l.t).join('\u0002');if(panel._shown===sig)return;
  const first=panel._shown===null,anchor=!panel._follow&&!first?findAnchor(p):null;
  const nodes=[];lines.forEach((l,i)=>{const sp=document.createElement('span');sp.dataset.lid=String(l.id);sp.textContent=l.t;nodes.push(sp);if(i<lines.length-1)nodes.push(document.createTextNode('\n'))});

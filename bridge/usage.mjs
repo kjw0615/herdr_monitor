@@ -68,13 +68,31 @@ export function queryCodex(codexPath,timeoutMs=CODEX_TIMEOUT_MS){
  });
 }
 
+export function defaultAiUsageCacheFile(){return path.join(os.homedir(),'.claude','ai-usage-cache.json')}
+
+// ai-usage 플러그인 캐시(~/.claude/ai-usage-cache.json)를 statusLine 캐시와 같은 창 형식으로 바꾼다.
+// 형식: {t:관측ms, view|good:{rows:[{label:'5시간'|'주간', remain:남은%, resetMs}]}}
+export function parseAiUsageCache(raw,now=Date.now()){
+ const rows=(Array.isArray(raw?.view?.rows)&&raw.view.rows.length?raw.view.rows:raw?.good?.rows);
+ if(!Array.isArray(rows))return [];
+ const observedAt=Number.isFinite(raw.t)?raw.t:now;
+ const windows=[];
+ for(const r of rows){
+  const label=/5/.test(String(r?.label))?'5h':/주간|week/i.test(String(r?.label))?'주간':'';
+  if(!label||!Number.isFinite(r.remain))continue;
+  windows.push({label,remainingPercent:clampPct(r.remain),resetsAt:Number.isFinite(r.resetMs)?r.resetMs:null,observedAt});
+ }
+ return windows;
+}
+
 // Keep the last observed value even past reset; the UI labels it as awaiting refresh.
-export async function readClaudeCache(cacheDir,now=Date.now()){
+// statusLine 캐시와 ai-usage 캐시를 함께 읽어 창(5h/주간)별로 더 최근에 관측된 값을 쓴다.
+export async function readClaudeCache(cacheDir,now=Date.now(),aiUsageFile=defaultAiUsageCacheFile()){
  const src='claude statusLine rate_limits';
  const file=path.join(cacheDir||defaultCacheDir(),'claude-usage.json');
- let raw;
+ let raw,missing=null;
  try{raw=JSON.parse(await readFile(file,'utf8'))}
- catch(e){return unknown(src,e.code==='ENOENT'?'Claude statusLine 데이터가 아직 없습니다 (미확인)':'Claude 캐시를 읽을 수 없습니다 (미확인)',now)}
+ catch(e){missing=e.code==='ENOENT'?'Claude statusLine 데이터가 아직 없습니다 (미확인)':'Claude 캐시를 읽을 수 없습니다 (미확인)'}
  const observedAt=Number.isFinite(raw&&raw.observedAt)?raw.observedAt:now;
  const rl=raw&&raw.rate_limits;
  const windows=[];
@@ -83,8 +101,19 @@ export async function readClaudeCache(cacheDir,now=Date.now()){
   const resetsAt=Number.isFinite(w.resets_at)?w.resets_at*1000:null;
   windows.push({label,remainingPercent:clampPct(100-w.used_percentage),resetsAt,observedAt:Number(w.observedAt)||observedAt});
  }
- if(!windows.length)return unknown(src,'유효한 Claude 한도 창이 없습니다 (미확인)',observedAt);
- return {source:src,observedAt,windows};
+ let aiSrc=false;
+ try{
+  const extra=parseAiUsageCache(JSON.parse(await readFile(aiUsageFile,'utf8')),now);
+  for(const w of extra){
+   const i=windows.findIndex(x=>x.label===w.label);
+   if(i<0){windows.push(w);aiSrc=true}
+   else if(w.observedAt>windows[i].observedAt){windows[i]=w;aiSrc=true}
+  }
+ }catch{}
+ if(!windows.length)return unknown(src,missing||'유효한 Claude 한도 창이 없습니다 (미확인)',observedAt);
+ windows.sort((x,y)=>(x.label==='5h'?0:1)-(y.label==='5h'?0:1));
+ const newest=Math.max(...windows.map(w=>w.observedAt));
+ return {source:aiSrc?'claude statusLine + ai-usage cache':src,observedAt:newest,windows};
 }
 
 export function parseAgyUsage(result,observedAt=Date.now()){

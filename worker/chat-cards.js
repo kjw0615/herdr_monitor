@@ -173,10 +173,13 @@ export const CHAT_CSS=String.raw`
 .chat-card{border-radius:10px;padding:10px 13px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);color:#e6ede6;max-width:100%}
 .chat-who{font-size:11px;font-weight:700;letter-spacing:.3px;margin-bottom:4px;opacity:.75}
 .chat-text{white-space:pre-wrap;overflow-wrap:anywhere}
-.chat-user{align-self:flex-end;background:rgba(115,160,95,.28);border-color:rgba(160,205,130,.45);max-width:92%}
-.chat-ai{align-self:flex-start;max-width:96%}
-.chat-hc{align-self:center;background:rgba(240,190,90,.14);border-color:rgba(240,190,90,.5);width:96%}
-.chat-tool{background:transparent;border-style:dashed;padding:6px 11px;font-size:12px;opacity:.85}
+.chat-user{align-self:flex-end;background:#3f6b2c;border-color:#9fd273;border-right-width:4px;color:#f4fbe9;max-width:88%}
+.chat-user .chat-who{color:#d7ef9b;opacity:1}
+.chat-ai{align-self:flex-start;background:#26384a;border-color:#6f95b8;border-left-width:4px;color:#e8f0f7;max-width:92%}
+.chat-ai .chat-who{color:#9cc4e6;opacity:1}
+.chat-hc{align-self:center;background:#4a3a1c;border-color:#e0a83c;color:#fbefd2;width:96%}
+.chat-hc .chat-who{color:#f2c25c;opacity:1}
+.chat-tool{background:#1d2a25;border:1px dashed #58736a;color:#a9c0b6;padding:6px 11px;font-size:12px}
 .chat-tool-head{cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;list-style-position:inside}
 .chat-tool[open] .chat-tool-head{white-space:normal;overflow-wrap:anywhere}
 .chat-tool-body{margin:6px 0 0;padding:8px;background:rgba(0,0,0,.25);border-radius:6px;overflow-x:auto;white-space:pre;font:12px/1.6 ui-monospace,Consolas,monospace}

@@ -119,7 +119,7 @@ export async function readClaudeCache(cacheDir,now=Date.now(),aiUsageFile=defaul
  return {source:aiSrc?'claude statusLine + ai-usage cache':src,observedAt:newest,windows};
 }
 
-async function saveAgyStatus(input,dir=defaultCacheDir(),observedAt=Date.now()){
+async function saveAgyStatus(input,dir=defaultCacheDir(),observedAt=Date.now(),refresh=false){
  if(input?.product!=='antigravity')return;
  await mkdir(dir,{recursive:true});
  for(const [id,label] of AGY_BUCKETS){
@@ -129,7 +129,7 @@ async function saveAgyStatus(input,dir=defaultCacheDir(),observedAt=Date.now()){
   const window={group:'Gemini Models',label,remainingPercent:clampPct(bucket.remaining_fraction*100),resetsAt:Number.isFinite(reset)?reset:null};
   const file=path.join(dir,'agy-'+id+'.json'),tmp=file+'.'+process.pid+'.tmp';
   const prior=await readQuotaCache(file);
-  if(prior?.observedAt>observedAt||(prior?.remainingPercent===window.remainingPercent&&prior?.resetsAt===window.resetsAt))continue;
+  if(prior?.observedAt>observedAt||(!refresh&&prior?.remainingPercent===window.remainingPercent&&prior?.resetsAt===window.resetsAt))continue;
   try{
    await writeFile(tmp,JSON.stringify({...window,observedAt}));
    await rename(tmp,file);
@@ -149,6 +149,20 @@ export async function readAgyCache(dir=defaultCacheDir()){
   return Number.isFinite(w?.remainingPercent)?[{group:'Gemini Models',label,remainingPercent:w.remainingPercent,resetsAt:w.resetsAt,observedAt:w.observedAt||legacy?.checkedAt||0}]:[];
  });
  return windows.length?{source:AGY_SRC,observedAt:Math.max(...windows.map(w=>w.observedAt)),windows}:unknown(AGY_SRC,'Antigravity statusLine cache unavailable');
+}
+
+export async function refreshAgyUsage({agyPath='agy',cacheDir=defaultCacheDir(),run=exec}={}){
+ const {stdout}=await run(agyPath,['usage','--json'],{windowsHide:true,timeout:15000,maxBuffer:1024*1024});
+ const result=JSON.parse(stdout);
+ const groups=result?.command?.data?.groups;
+ if(result?.status!=='SUCCESS'||result?.command?.name!=='usage'||!Array.isArray(groups))
+  throw Error('No Antigravity quota result');
+ const quota=Object.fromEntries(groups.filter(group=>Array.isArray(group?.buckets)).flatMap(group=>group.buckets)
+  .filter(bucket=>AGY_BUCKETS.some(([id])=>id===bucket?.id)&&!bucket.disabled&&Number.isFinite(bucket.remaining_fraction))
+  .map(bucket=>[bucket.id,{remaining_fraction:bucket.remaining_fraction,reset_time:bucket.reset_time}]));
+ if(!Object.keys(quota).length)throw Error('No Gemini quota windows');
+ await saveAgyStatus({product:'antigravity',quota},cacheDir,Date.now(),true);
+ return readAgyCache(cacheDir);
 }
 
 async function codexExecutable(){

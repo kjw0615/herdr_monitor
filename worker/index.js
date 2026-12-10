@@ -1,7 +1,7 @@
 import {LOCAL_TERMINAL,SESSION_ACTIONS,SESSION_CREATE,SESSION_KINDS,SESSION_MODELS,UUID_V4 as UUID,terminalOptions,sessionOptions} from '../shared/session-create.mjs';
 import { HTML as RAW_HTML } from './page.js';
 import {readFileSync} from 'node:fs';
-import {mergeUsage,USAGE_PROVIDERS} from '../shared/usage-state.mjs';
+import {mergeUsage,USAGE_PROVIDERS,USAGE_REFRESH} from '../shared/usage-state.mjs';
 import {userFiles,pendingFiles,agentFileResult} from './file-api.mjs';
 // Vercel adaptation: BASE_CSS is inlined once; pageHtml() prefixes every absolute path with the project basePath.
 const BASE_CSS=readFileSync(new URL('../web/base.css',import.meta.url),'utf8');
@@ -39,9 +39,9 @@ function receipts(bucket){let m=commandReceipts.get(bucket);if(!m){m=new Map();c
 function remember(bucket,id,value){const m=receipts(bucket);m.delete(id);m.set(id,{...value,until:Date.now()+600000});while(m.size>512)m.delete(m.keys().next().value)}
 async function digest(value){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));return [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 const commandHash=c=>digest(JSON.stringify([c.sessionId||c.role,String(c.text).trim(),...(c.expectedCreatedMs===undefined?[]:[c.expectedCreatedMs])]));
-async function queueSession(bucket,b,snapshot,kind){
- const options=kind===SESSION_CREATE?sessionOptions(b):terminalOptions(b);
- if(typeof b?.id!=='string'||!UUID.test(b.id)||!options)return json({error:'세션 생성 옵션을 확인해 주세요.'},400);
+async function queueAction(bucket,b,snapshot,kind){
+ const options=kind===USAGE_REFRESH?{}:kind===SESSION_CREATE?sessionOptions(b):terminalOptions(b);
+ if(typeof b?.id!=='string'||!UUID.test(b.id)||!options)return json({error:'요청 옵션을 확인해 주세요.'},400);
  if(!snapshot?.project?.key||b.projectKey!==snapshot.project.key)return json({error:'프로젝트 연결이 변경되었습니다.'},409);
  const hash=await digest(JSON.stringify([kind,b.projectKey,options]));
  const previous=await read(bucket,'pending/'+b.id),receipt=receipts(bucket).get(b.id);
@@ -53,13 +53,13 @@ async function queueSession(bucket,b,snapshot,kind){
  if(now-snapshot.updatedAt>30000)return json({error:'PC 연결을 확인해 주세요.'},409);
  const list=await bucket.list({prefix:'pending/',limit:1000});
  if(list.objects.length>=100)return json({error:'대기 요청 한도에 도달했습니다.'},429);
- if(kind!==SESSION_CREATE&&!snapshot.sessions.some(s=>s.id===options.terminal&&s.createdMs===options.createdMs&&s.state==='live'&&s.canSend))
+ if(options.terminal&&!snapshot.sessions.some(s=>s.id===options.terminal&&s.createdMs===options.createdMs&&s.state==='live'&&s.canSend))
   return json({error:'대상 세션이 변경되었습니다.'},409);
  const pending={id:b.id,kind,projectKey:b.projectKey,...options,requestHash:hash,createdAt:now,expiresAt:now+600000};
  await put(bucket,'pending/'+b.id,pending);
  return json({id:b.id},201);
 }
-async function sessionRequestStatus(bucket,id,kind){
+async function actionStatus(bucket,id,kind){
  if(typeof id!=='string'||!UUID.test(id))return json({error:'invalid_id'},400);
  const pending=await read(bucket,'pending/'+id);
  if(pending?.kind===kind&&pending.expiresAt>Date.now())return json({id,...(pending.ack||{status:'pending'})});
@@ -97,7 +97,7 @@ export default {async fetch(req,env){try{
   }
   if(p==='/api/agent/ack'&&UUID.test(b.id)&&['delivered','submitted','accepted','failed','uncertain'].includes(b.status)){
    const pending=await read(bucket,'pending/'+b.id),old=receipts(bucket).get(b.id);if(!pending&&!old)return json({error:'missing'},404);
-   if(SESSION_KINDS.has(pending?.kind)){
+   if(SESSION_KINDS.has(pending?.kind)||pending?.kind===USAGE_REFRESH){
     if(!pending.ack){
      const terminal=typeof b.terminal==='string'&&LOCAL_TERMINAL.test(b.terminal)?b.terminal:undefined;
      const at=Date.now(),ack={status:b.status,at,detail:String(b.detail||'').slice(0,600),terminal};
@@ -116,8 +116,8 @@ export default {async fetch(req,env){try{
  {const r=await userFiles(req,url,bucket);if(r)return r}
  if(p==='/api/screen'&&req.method==='GET'){const snapshot=await read(bucket,'snapshot'),s=snapshot?.sessions.find(s=>s.id===url.searchParams.get('sessionId'));if(!s)return json({error:'unknown_target'},404);const commandId=url.searchParams.get('commandId'),[session,ack]=await Promise.all([currentScreen(bucket,s,snapshot.project?.key),UUID.test(commandId||'')?receipts(bucket).get(commandId)?.ack||null:null]);return json({session,updatedAt:snapshot.updatedAt,ack,receipt:await captureReceipt(bucket,url.searchParams.get('captureId'),s),now:Date.now()})}
  if(p==='/api/sessions/models'&&req.method==='GET')return json({models:SESSION_MODELS});
- const sessionAction=SESSION_ACTIONS.get(p);
- if(sessionAction&&req.method==='GET')return sessionRequestStatus(bucket,url.searchParams.get('id'),sessionAction);
+ const action=p==='/api/usage/refresh'?USAGE_REFRESH:SESSION_ACTIONS.get(p);
+ if(action&&req.method==='GET')return actionStatus(bucket,url.searchParams.get('id'),action);
  if(p==='/api/state'&&req.method==='GET'){
   let snapshot=await read(bucket,'snapshot');const wanted=new Set((url.searchParams.get('visible')||'').split(',').slice(0,60));
   if(snapshot)snapshot.sessions=await Promise.all(snapshot.sessions.map(async s=>wanted.has(fingerprint(s))?currentScreen(bucket,s,snapshot.project?.key):summary(s)));
@@ -127,10 +127,10 @@ export default {async fetch(req,env){try{
   if(req.headers.get('If-None-Match')===etag)return new Response(null,{status:304,headers:extra});
   return Response.json({...value,now:Date.now()},{headers:extra})
  }
- if(req.method==='POST'&&(sessionAction||['/api/commands','/api/seen','/api/refresh','/api/view'].includes(p))){
+ if(req.method==='POST'&&(action||['/api/commands','/api/seen','/api/refresh','/api/view'].includes(p))){
   if(req.headers.get('Origin')!==url.origin||!req.headers.get('Content-Type')?.startsWith('application/json'))return json({error:'origin'},403);
   const b=await body(req,14000),snapshot=await read(bucket,'snapshot');
-  if(sessionAction)return queueSession(bucket,b,snapshot,sessionAction);
+  if(action)return queueAction(bucket,b,snapshot,action);
   if(p==='/api/refresh')return requestScreen(bucket,b);
   if(p==='/api/view'){
    if(!UUID.test(b.viewerId)||!snapshot||b.projectKey!==snapshot.project?.key||!Array.isArray(b.sessions))return json({error:'view_identity'},400);

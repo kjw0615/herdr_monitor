@@ -121,11 +121,9 @@ export function windowDesk(){
  // ── 창별 입력창: 2~6줄은 위로 커지고 7줄부터 스크롤. 아주 낮은 창은 대화 영역을 남긴다 ──
  function grow(panel){
   const t=panel.querySelector('.win-say textarea');if(!on||!t||!t.offsetParent)return;
-  const sc=activeScroller(panel),end=sc&&sc.scrollHeight-sc.scrollTop-sc.clientHeight<4;
   const max=clamp(panel.clientHeight-130,56,136);
   t.style.height='56px';const need=t.scrollHeight+2;
   t.style.height=clamp(need,56,max)+'px';t.style.overflowY=need>max?'auto':'hidden';
-  if(end)sc.scrollTop=sc.scrollHeight;
  }
  function canSend(s){return !busy&&data?.auth===true&&online()&&!!s?.canSend&&s.state==='live'}
  // 전송은 기존 확인창과 전송 경로를 그대로 쓴다. 공용 입력창에 내용을 옮겨 담아 호출한다.
@@ -144,15 +142,28 @@ export function windowDesk(){
   }
  }
 
+ // ── 스크롤 위치: 맨 아래를 보고 있었다면 창 크기가 바뀌어도 맨 아래에 붙여 둔다 ──
+ // 크기가 바뀐 뒤에는 이전 위치를 알 수 없으므로 스크롤할 때마다 기억해 둔다. 숨겨졌던 창은 보던 위치로 되돌린다.
+ const sizes=typeof window.ResizeObserver==='function'?new window.ResizeObserver(entries=>{
+  if(!on)return;
+  for(const {target:sc} of entries){if(!sc.clientHeight)continue;if(sc._stick)sc.scrollTop=sc.scrollHeight;else if(!sc.scrollTop&&sc._top)sc.scrollTop=sc._top}
+ }):null;
+ function keepScroll(sc){
+  sc._stick=true;
+  sc.addEventListener('scroll',()=>{if(!sc.clientHeight)return;sc._top=sc.scrollTop;sc._stick=sc.scrollHeight-sc.scrollTop-sc.clientHeight<8});
+  sizes?.observe(sc);
+ }
+
  // ── 패널에 창 요소를 한 번만 붙인다 ──
  function decorate(panel){
   if(panel._win)return;panel._win=true;
   const id=panel.dataset.sessionId,head=panel.querySelector('.panelhead'),close=panel.querySelector('.panel-exclude');
-  const snapBtn=el('button','⧉','btn snap-button');snapBtn.type='button';snapBtn.title='최대화·스냅 레이아웃';snapBtn.setAttribute('aria-haspopup','dialog');snapBtn.setAttribute('aria-label','최대화·스냅 레이아웃');
+  const snapBtn=el('button','□','btn snap-button');snapBtn.type='button';snapBtn.title='최대화·스냅 레이아웃';snapBtn.setAttribute('aria-haspopup','dialog');snapBtn.setAttribute('aria-label','최대화·스냅 레이아웃');
   snapBtn.onclick=()=>{front(panel);menu(id,snapBtn)};
   snapBtn.onpointerenter=e=>{if(e.pointerType!=='mouse')return;clearTimeout(timer);timer=setTimeout(()=>menu(id,snapBtn),350)};
   snapBtn.onpointerleave=e=>{if(e.pointerType==='mouse')closeSoon()};
   close.before(snapBtn);
+  for(const sc of panel.querySelectorAll('.terminal'))keepScroll(sc);
   const form=el('form','','win-say'),input=el('textarea',''),send=el('button','전송','btn primary');
   input.rows=2;input.maxLength=8000;input.setAttribute('aria-label','보낼 내용');send.disabled=true;
   input.oninput=()=>{writeDraft(id,input.value);if(selected===id){pending=null;$('prompt').value=input.value;countChars()}const s=find(id);send.disabled=!canSend(s)||!input.value.trim();grow(panel)};
@@ -267,7 +278,7 @@ body.desk #individualView,body.desk #allView,body.desk #singleView,body.desk #co
 body.desk #monitorPage>#workspace{flex:1 1 0;min-height:0;display:flex;flex-direction:column;margin-top:10px}
 body.desk #monitorPage #viewer{flex:1 1 0;min-height:0;display:flex;flex-direction:column}
 body.desk #notice:not(:empty){margin-top:6px;font-size:12px}
-body.desk #monitorPage #terminalGrid{display:block;position:relative;flex:1 1 0;min-height:0;height:auto;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:var(--desk-bg)}
+body.desk #monitorPage #terminalGrid{display:block;position:relative;isolation:isolate;flex:1 1 0;min-height:0;height:auto;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:var(--desk-bg)}
 body.desk #monitorPage #terminalGrid>.session-panel{position:absolute;display:flex;flex-direction:column;height:auto;max-height:none;margin:0;border-radius:10px;overflow:hidden;box-shadow:0 4px 14px #0000001f}
 body.desk #monitorPage #terminalGrid>.session-panel.selected{border-color:var(--pick);box-shadow:0 8px 24px #00000040}
 body.desk #monitorPage #terminalGrid>.session-panel.maximized{left:0!important;top:0!important;width:100%!important;height:100%!important;border:0;box-shadow:none}

@@ -10,7 +10,8 @@ export async function launchSession({request,workspace,hcCall}){
  const options=sessionOptions(request);
  if(!options)return {status:'failed',detail:'세션 생성 옵션이 올바르지 않습니다.'};
  const [program,...fullAccessFlags]=launch[options.agent];
- const argv=options.fullAccess?[program,...fullAccessFlags]:[program];
+ const argv=[program,...(options.fullAccess?fullAccessFlags:[])];
+ if(options.model)argv.push('--model',options.model);
  let result;
  try{
   result=JSON.parse(await hcCall(['run','--bg','--json','--no-parent','--cwd',workspace,

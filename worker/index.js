@@ -1,4 +1,4 @@
-import {LOCAL_TERMINAL,SESSION_ACTIONS,SESSION_CREATE,SESSION_KINDS,UUID_V4 as UUID,terminalOptions,sessionOptions} from '../shared/session-create.mjs';
+import {LOCAL_TERMINAL,SESSION_ACTIONS,SESSION_CREATE,SESSION_KINDS,SESSION_MODELS,UUID_V4 as UUID,terminalOptions,sessionOptions} from '../shared/session-create.mjs';
 import { HTML as RAW_HTML } from './page.js';
 import {readFileSync} from 'node:fs';
 import {mergeUsage,USAGE_PROVIDERS} from '../shared/usage-state.mjs';
@@ -115,6 +115,7 @@ export default {async fetch(req,env){try{
  if((p==='/'||p==='/requests')&&req.method==='GET')return new Response(pageHtml(base),{headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});
  {const r=await userFiles(req,url,bucket);if(r)return r}
  if(p==='/api/screen'&&req.method==='GET'){const snapshot=await read(bucket,'snapshot'),s=snapshot?.sessions.find(s=>s.id===url.searchParams.get('sessionId'));if(!s)return json({error:'unknown_target'},404);const commandId=url.searchParams.get('commandId'),[session,ack]=await Promise.all([currentScreen(bucket,s,snapshot.project?.key),UUID.test(commandId||'')?receipts(bucket).get(commandId)?.ack||null:null]);return json({session,updatedAt:snapshot.updatedAt,ack,receipt:await captureReceipt(bucket,url.searchParams.get('captureId'),s),now:Date.now()})}
+ if(p==='/api/sessions/models'&&req.method==='GET')return json({models:SESSION_MODELS});
  const sessionAction=SESSION_ACTIONS.get(p);
  if(sessionAction&&req.method==='GET')return sessionRequestStatus(bucket,url.searchParams.get('id'),sessionAction);
  if(p==='/api/state'&&req.method==='GET'){

@@ -1,10 +1,11 @@
 // Vercel entry. All paths are rewritten here by vercel.json.
-//   GET /                      public dashboard (all projects + session status, no screen text)
+//   GET /                      dashboard shell (web/dashboard.*); data comes from /api/dashboard
 //   /login, /logout            cookie session (ADMIN_PASSWORD or config/auth.json)
 //   /<slug>[/requests]         cookie auth -> monitor UI
 //   /<slug>/api/*              cookie auth -> monitor API
 //   /<slug>/api/agent/*        X-Bridge-Key auth (BRIDGE_KEY) handled by the worker
 //   /api/projects              cookie auth -> project list as JSON
+import {readFileSync} from 'node:fs';
 import worker from '../worker/index.js';
 import {DASHBOARD_STALE_MS,DASHBOARD_EVENT_LIMIT,dashboardStatus} from '../shared/dashboard-events.mjs';
 import {USAGE_PROVIDERS} from '../shared/usage-state.mjs';
@@ -79,12 +80,13 @@ async function listProjects(env){
  return dashboardData(await projectSnapshots(env),false).projects;
 }
 
-async function dashboard(env){
- let projects=[],failure='';
- try{projects=await listProjects(env)}catch{failure='저장소에 연결하지 못했습니다.'}
- const cards=projects.map(p=>`<section class="card"><h2><a href="/${esc(p.slug)}">${esc(p.name)}</a></h2><div class="meta">${p.online?'PC 연결됨':'PC 연결 끊김'} · 세션 ${p.sessions.length}개${p.updatedAt?' · '+esc(new Date(p.updatedAt).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})):''}</div><ul>${p.sessions.map(s=>`<li><span class="dot ${esc(s.status)}"></span>${esc(s.label)} <span class="meta">${esc(s.agent)} · ${esc(s.status)}</span></li>`).join('')||'<li class="meta">세션 없음</li>'}</ul></section>`).join('');
- return html(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Herdr Monitor</title><style>${PAGE_CSS}</style></head><body><main><h1>Herdr Monitor</h1><p class="sub">전체 프로젝트와 세션 현황 · 화면 내용과 작업 전달은 로그인 후 프로젝트 페이지에서 볼 수 있습니다.</p>${failure?`<p class="err">${esc(failure)}</p>`:''}${cards||(failure?'':'<p class="meta">연결된 프로젝트가 없습니다.</p>')}<p><a href="/login">로그인</a></p></main><script>setTimeout(()=>location.reload(),15000)</script></body></html>`);
-}
+// 메인 화면은 고정 틀만 보내고, 데이터는 화면에서 /api/dashboard를 읽는다.
+// 배포 묶음에 파일이 포함되도록 경로를 글자 그대로 적는다.
+const DASHBOARD_CSS=readFileSync(new URL('../web/dashboard.css',import.meta.url),'utf8');
+const DASHBOARD_BODY=readFileSync(new URL('../web/dashboard.html',import.meta.url),'utf8');
+const DASHBOARD_JS=readFileSync(new URL('../web/dashboard.js',import.meta.url),'utf8');
+const DASHBOARD_HTML='<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Session Desk · Herdr Monitor</title><style>'+DASHBOARD_CSS+'</style></head><body>'
+ +DASHBOARD_BODY+'<noscript><p>자바스크립트를 켜야 상황판이 표시됩니다.</p></noscript><script>'+DASHBOARD_JS+'</script></body></html>';
 
 function safeReturn(value){
  if(typeof value!=='string')return '/';
@@ -112,7 +114,7 @@ async function login(req,url,env){
 export async function handle(req,env=process.env){
  try{
   const url=new URL(req.url),parts=url.pathname.split('/').filter(Boolean),first=parts[0]||'';
-  if(!first)return req.method==='GET'?await dashboard(env):json({error:'method'},405);
+  if(!first)return req.method==='GET'?html(DASHBOARD_HTML):json({error:'method'},405);
   if(first==='login')return login(req,url,env);
   if(first==='logout')return new Response(null,{status:303,headers:{...SEC,Location:'/','Set-Cookie':clearCookie()}});
   if(first==='api'){

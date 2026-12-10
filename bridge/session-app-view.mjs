@@ -1,5 +1,5 @@
 import {matchesSession} from './discovery.mjs';
-import {appViewOptions} from '../shared/session-create.mjs';
+import {terminalOptions} from '../shared/session-create.mjs';
 
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const noWindow=error=>error?.code==='ENOENT'||/no Herdr window/i.test(error?.stderr||'');
@@ -11,7 +11,7 @@ async function hasPane(appCall,terminal){
 }
 
 export async function openSessionInApp({request,target,workspace,appCall,hcCall,wait=sleep}){
- const options=appViewOptions(request);
+ const options=terminalOptions(request);
  if(!options||target?.id!==options.terminal||target.createdMs!==options.createdMs)
   return {status:'failed',detail:'대상 세션이 변경되었습니다.'};
  const {terminal}=options;

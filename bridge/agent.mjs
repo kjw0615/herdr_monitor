@@ -11,7 +11,7 @@ import {launchSession} from './session-create.mjs';
 import {openSessionInApp} from './session-app-view.mjs';
 import {closeSession} from './session-close.mjs';
 import {deliver,mailboxEntry as entry} from './delivery.mjs';
-import {collectUsage,readClaudeCache,defaultCacheDir,refreshAgyUsage} from './usage.mjs';
+import {collectUsage,readClaudeCache,defaultCacheDir,refreshAllUsage} from './usage.mjs';
 import {mergeUsage} from './usage-state.mjs';
 import {USAGE_REFRESH} from '../shared/usage-state.mjs';
 import {activityState} from './activity-state.mjs';
@@ -68,17 +68,20 @@ export async function runBridge(config){
   }
  };
  const files=createFileHandler({workspace,journal:fileJournal,save});
- let failures=0,first=true,usage={},usagePending=false;
+ let failures=0,first=true,usage={},usagePending=null;
  let sessions=[],nextSync=0,syncPending=null,visible=new Set();const following=new Map(),sentHashes=new Map();
  const store=createTranscriptStore(),tkey=t=>({projectKey:key,id:t.id,createdMs:t.createdMs});
  const publishScreen=async(t,{text,session,captureId=''})=>{const clean=redact(text);store.addCapture(tkey(t),clean,{observedAt:Date.now()});const r=store.render(tkey(t)),screen={text:r?r.text:clean,transcript:r?.transcript,...activityState(session,text,t.agent)},fp=identity(t),hash=screenHash(screen);
   if(!captureId&&sentHashes.get(fp)===hash)return;
   await call('/api/agent/screen',{projectKey:key,sessionId:t.id,createdMs:t.createdMs,...screen,captureId,screenUpdatedAt:Date.now()});sentHashes.set(fp,hash)};
  console.log('Bridge started for '+(config.projectName||path.basename(workspace))+'; dynamic project sessions.');
- const syncScreens=async()=>{
+ const syncScreens=async({pollUsage=true}={})=>{
   sessions=await discover({hcCall,workspace,visible});for(const s of sessions){redactSession(s);if(s.state==='live'&&typeof s.text==='string'&&s.text){store.addCapture(tkey(s),s.text,{observedAt:Number(s.screenUpdatedAt)||Date.now()});const r=store.render(tkey(s));if(r){s.text=r.text;s.transcript=r.transcript}}}store.prune(new Set(sessions.map(s=>store.keyOf(tkey(s)))));const alive=new Set(sessions.map(identity));for(const fp of sentHashes.keys())if(!alive.has(fp))sentHashes.delete(fp);
-  if(!usagePending){usagePending=true;collectUsage({codexPath:config.codexPath,cacheDir:config.usageDir||defaultCacheDir()}).then(v=>{usage=mergeUsage(usage,v)}).finally(()=>{usagePending=false})}
-  usage=mergeUsage(usage,{claude:await readClaudeCache(config.usageDir||defaultCacheDir())});
+  if(pollUsage){
+   if(!usagePending)usagePending=collectUsage({codexPath:config.codexPath,cacheDir:config.usageDir||defaultCacheDir()})
+    .then(v=>{usage=mergeUsage(usage,v)}).finally(()=>{usagePending=null});
+   usage=mergeUsage(usage,{claude:await readClaudeCache(config.usageDir||defaultCacheDir())});
+  }
   const hashes=new Map();const updates=sessions.map(s=>{if(typeof s.text!=='string')return s;const fp=identity(s),hash=screenHash(s);hashes.set(fp,hash);if(sentHashes.get(fp)!==hash)return s;const {text,transcript,screenUpdatedAt,...summary}=s;return summary});
   const accepted=await call('/api/agent/sync',{sessions:updates,usage});if(commandEpoch===Infinity)commandEpoch=accepted.now;if(!Number.isFinite(commandEpoch))throw Error('Server command epoch unavailable');for(const[fp,hash]of hashes)sentHashes.set(fp,hash);nextSync=Date.now()+SYNC_MS;
  };
@@ -96,20 +99,23 @@ export async function runBridge(config){
     if(!receipt){
      receipt={status:'uncertain',detail:'브리지 시작 전 요청입니다. 새로고침을 다시 요청해 주세요.',at:Date.now()};
      if(Number.isFinite(c.createdAt)&&c.createdAt>=commandEpoch){
-      try{
-       const agy=await refreshAgyUsage({agyPath:config.agyPath,cacheDir:config.usageDir||defaultCacheDir()});
-       usage=mergeUsage(usage,{agy});
-       receipt={needsSync:true};
-      }catch{
-       receipt={status:'failed',detail:'안티 사용량을 조회하거나 저장하지 못했습니다.',at:Date.now()};
+      await syncPending;
+      await usagePending;
+      const update=await refreshAllUsage({codexPath:config.codexPath,agyPath:config.agyPath,cacheDir:config.usageDir||defaultCacheDir()});
+      const labels={agy:'안티',codex:'코덱스',claude:'클로드'};
+      const detail=update.missing.length?'조회하지 못한 사용량: '+update.missing.map(name=>labels[name]).join(', '):'';
+      if(update.missing.length===3)receipt={status:'failed',detail,at:Date.now()};
+      else{
+       usage=mergeUsage(usage,update.usage);
+       receipt={needsSync:true,detail};
       }
      }
      recent.set(c.id,receipt);
     }
     if(receipt.needsSync){
      await syncPending;
-     await syncScreens();
-     receipt={status:'accepted',at:Date.now()};
+     await syncScreens({pollUsage:false});
+     receipt={status:'accepted',detail:receipt.detail,at:Date.now()};
      recent.set(c.id,receipt);
     }
     await call('/api/agent/ack',{id:c.id,...receipt});

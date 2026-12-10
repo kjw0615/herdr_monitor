@@ -179,26 +179,33 @@ async function readQuotaCache(file){
 
 // Bridges on the same PC share one cache per provider. An exclusive lock keeps
 // concurrent refreshes from calling the account endpoint more than once.
-export async function cachedQuota(name,dir,query,now=Date.now){
+export async function cachedQuota(name,dir,query,now=Date.now,{force=false}={}){
  const file=path.join(dir,name+'-quota.json'),lock=file+'.lock',tmp=file+'.'+process.pid+'.tmp';
  let cached=await readQuotaCache(file);
- if(cached&&now()-cached.checkedAt<QUOTA_TTL_MS)return cached.result;
+ if(!force&&cached&&now()-cached.checkedAt<QUOTA_TTL_MS)return cached.result;
  let handle;
  try{
   await mkdir(dir,{recursive:true});
   const oldLock=await stat(lock).catch(()=>null);
   if(oldLock&&Date.now()-oldLock.mtimeMs>QUOTA_TTL_MS)await unlink(lock).catch(()=>{});
-  handle=await open(lock,'wx');
- }catch{return cached?.result}
+  const deadline=Date.now()+20000;
+  while(!handle){
+   try{handle=await open(lock,'wx')}
+   catch(error){
+    if(!force||error.code!=='EEXIST'||Date.now()>=deadline)throw error;
+    await new Promise(resolve=>setTimeout(resolve,200));
+   }
+  }
+ }catch(error){if(force)throw error;return cached?.result}
  try{
   cached=await readQuotaCache(file);
-  if(cached&&now()-cached.checkedAt<QUOTA_TTL_MS)return cached.result;
+  if(!force&&cached&&now()-cached.checkedAt<QUOTA_TTL_MS)return cached.result;
   const value=await query();
   const result=mergeUsage({[name]:cached?.result},{[name]:value})[name];
   await writeFile(tmp,JSON.stringify({checkedAt:now(),result}));
   await rename(tmp,file);
   return result;
- }catch{return cached?.result}
+ }catch(error){if(force)throw error;return cached?.result}
  finally{
   await handle.close().catch(()=>{});
   await unlink(tmp).catch(()=>{});
@@ -212,6 +219,22 @@ export async function collectUsage({codexPath,cacheDir=defaultCacheDir()}={}){
   readAgyCache(cacheDir),
  ]);
  return {codex,agy};
+}
+
+export async function refreshAllUsage({codexPath,agyPath,cacheDir=defaultCacheDir()}={}){
+ const names=['agy','codex','claude'];
+ const results=await Promise.allSettled([
+  refreshAgyUsage({agyPath,cacheDir}),
+  cachedQuota('codex',cacheDir,async()=>queryCodex(codexPath||await codexExecutable()),Date.now,{force:true}),
+  readClaudeCache(cacheDir),
+ ]);
+ const usage={},missing=[];
+ for(const [i,result] of results.entries()){
+  const name=names[i],value=result.status==='fulfilled'?result.value:null;
+  if(value?.windows?.length)usage[name]=value;
+  if(!value?.windows?.length||value.error)missing.push(name);
+ }
+ return {usage,missing};
 }
 
 // Antigravity runs this hook inside an already open session and supplies JSON on stdin.

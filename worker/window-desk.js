@@ -138,7 +138,7 @@ export function windowDesk(){
    const s=find(p.dataset.sessionId),t=p.querySelector('.win-say textarea'),b=p.querySelector('.win-say .primary');if(!s||!t||!b)continue;
    const v=readDraft(s.id);if(t.value!==v){t.value=v;grow(p)}
    t.placeholder=s.canSend?s.label+'에게 보낼 내용':'모니터링 전용 세션';
-   b.disabled=!ready(s,t.value);attach.show(p.querySelector('.win-say .attach-chips'),p.querySelector('.win-say .attach-button'),s.id);grow(p);
+   b.disabled=!ready(s,t.value);attach.show(p.querySelector('.win-say .attach-chips'),p.querySelector('.win-say .attach-button'),s.id);
   }
  }
 

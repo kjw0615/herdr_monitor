@@ -1,3 +1,4 @@
+import {SYNC_REFRESH} from '../shared/dashboard-events.mjs';
 import {prepareChatImages} from './chat-images.mjs';
 import {IMAGE_LIMIT} from '../shared/chat-image.mjs';
 import {execFile} from 'node:child_process';
@@ -107,6 +108,16 @@ export async function runBridge(config){
   const nextVisible=new Set((work.visible||[]).map(identity));if([...nextVisible].sort().join('|')!==[...visible].sort().join('|'))nextSync=0;visible=nextVisible;
   if(first){console.log('First sync accepted: '+sessions.length+' role sessions.');first=false}
   for(const c of commands||[]){
+   if(c?.kind===SYNC_REFRESH){
+    if(c.projectKey!==key||typeof c.id!=='string'||!UUID_V4.test(c.id)||!(c.expiresAt>work.now+Date.now()-receivedAt))continue;
+    if(!recent.get(c.id)){
+     await syncPending;
+     await syncScreens();
+     recent.set(c.id,{status:'accepted',at:Date.now()});
+    }
+    await call('/api/agent/ack',{id:c.id,...recent.get(c.id)});
+    continue;
+   }
    if(c?.kind===USAGE_REFRESH){
     if(c.projectKey!==key||typeof c.id!=='string'||!UUID_V4.test(c.id)||!(c.expiresAt>work.now+Date.now()-receivedAt))continue;
     let receipt=recent.get(c.id);

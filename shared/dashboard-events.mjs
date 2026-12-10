@@ -1,4 +1,4 @@
-export const DASHBOARD_STALE_MS=30000;
+export const DASHBOARD_STALE_MS=60000;
 export const DASHBOARD_EVENT_LIMIT=40;
 const statusNames=new Map([
  ['working','working'],['running','working'],['blocked','waiting'],['waiting','waiting'],
@@ -34,3 +34,5 @@ export function dashboardEvents(previous,sessions,now){
  for(const s of before.values())add('session_removed',s,'finished');
  return [...history,...events].slice(-DASHBOARD_EVENT_LIMIT);
 }
+
+export const SYNC_REFRESH='sync-refresh';

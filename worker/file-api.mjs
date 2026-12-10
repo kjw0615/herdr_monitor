@@ -1,3 +1,4 @@
+import {DASHBOARD_STALE_MS} from '../shared/dashboard-events.mjs';
 import {IMAGE_LIMIT,imageMime,imageFileMime} from '../shared/chat-image.mjs';
 import {MAX_FILE_BYTES,MAX_FILE_LIST,MAX_DOCUMENT_CHANGES,cleanFileMetadata,filePayload,fileReference,fileRefKey,fileScope,sameFile,validName,wellFormed} from '../shared/request-files.mjs';
 // 확인요청 .md 파일 API 큐. 명령/캡처 큐(pending/, commands/)와 완전히 별도로 files/ 아래에만 보관한다.
@@ -114,7 +115,7 @@ export async function userFiles(req,url,bucket){
   const result=await cachedDocument(bucket,projectKey,fileReference(payload));
   if(result)return fileJson({id:b.id,status:'done',result});
  }
- if(Date.now()-snapshot.updatedAt>30000)return fileJson({error:'PC 연결을 확인해 주세요.',code:'bridge_offline'},409);
+ if(Date.now()-snapshot.updatedAt>=DASHBOARD_STALE_MS)return fileJson({error:'PC 연결을 확인해 주세요.',code:'bridge_offline'},409);
  if(await fileCleanup(bucket)>=300)return fileJson({error:'파일 요청 기록 한도에 도달했습니다.',code:'busy'},429);
  const pending=await bucket.list({prefix:'files/pending/',limit:100});if(pending.objects.length>=20)return fileJson({error:'처리 중인 요청이 많습니다.',code:'busy'},429);
  const now=Date.now(),r={id:b.id,...payload,hash,projectKey,createdAt:now,expiresAt:now+FILE_TTL};

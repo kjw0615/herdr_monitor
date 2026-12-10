@@ -1,6 +1,6 @@
 import {IMAGE_LIMIT,cleanImageMetadata} from '../shared/chat-image.mjs';
 import {downloadImage,uploadImage,uploadsReady,validAttachments} from './uploads.mjs';
-import {dashboardEvents} from '../shared/dashboard-events.mjs';
+import {DASHBOARD_STALE_MS,SYNC_REFRESH,dashboardEvents} from '../shared/dashboard-events.mjs';
 import {cleanFileMetadata} from '../shared/request-files.mjs';
 import {LOCAL_TERMINAL,SESSION_ACTIONS,SESSION_CREATE,SESSION_KINDS,SESSION_MODELS,UUID_V4 as UUID,terminalOptions,sessionOptions} from '../shared/session-create.mjs';
 import { HTML as RAW_HTML } from './page.js';
@@ -44,7 +44,7 @@ function remember(bucket,id,value){const m=receipts(bucket);m.delete(id);m.set(i
 async function digest(value){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));return [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 const commandHash=c=>digest(JSON.stringify([c.sessionId||c.role,String(c.text).trim(),...(c.expectedCreatedMs===undefined?[]:[c.expectedCreatedMs]),...(c.attachmentIds?.length?[c.attachmentIds]:[])]));
 async function queueAction(bucket,b,snapshot,kind){
- const options=kind===USAGE_REFRESH?{}:kind===SESSION_CREATE?sessionOptions(b):terminalOptions(b);
+ const options=(kind===USAGE_REFRESH||kind===SYNC_REFRESH)?{}:kind===SESSION_CREATE?sessionOptions(b):terminalOptions(b);
  if(typeof b?.id!=='string'||!UUID.test(b.id)||!options)return json({error:'요청 옵션을 확인해 주세요.'},400);
  if(!snapshot?.project?.key||b.projectKey!==snapshot.project.key)return json({error:'프로젝트 연결이 변경되었습니다.'},409);
  const hash=await digest(JSON.stringify([kind,b.projectKey,options]));
@@ -54,7 +54,7 @@ async function queueAction(bucket,b,snapshot,kind){
   return json({id:b.id,duplicate:true});
  }
  const now=Date.now();
- if(now-snapshot.updatedAt>30000)return json({error:'PC 연결을 확인해 주세요.'},409);
+ if(kind!==SYNC_REFRESH&&now-snapshot.updatedAt>=DASHBOARD_STALE_MS)return json({error:'PC 연결을 확인해 주세요.'},409);
  const list=await bucket.list({prefix:'pending/',limit:1000});
  if(list.objects.length>=100)return json({error:'대기 요청 한도에 도달했습니다.'},429);
  if(options.terminal&&!snapshot.sessions.some(s=>s.id===options.terminal&&s.createdMs===options.createdMs&&s.state==='live'&&s.canSend))
@@ -78,7 +78,7 @@ async function currentScreen(bucket,s,projectKey){if(s.state!=='live')return s;c
  // Within one bridge generation the higher sequence is the more complete record, whatever the clocks say.
  const win=same&&newer.transcript.seq!==s.transcript.seq?newer.transcript.seq>s.transcript.seq:newerTime;return win?{...s,...newer,transcript:newer.transcript}:s}
 async function captureReceipt(bucket,id,s){if(!UUID.test(id||''))return null;const receipt=await read(bucket,'captures/'+id);return receipt?.sessionId===s.id&&receipt.createdMs===s.createdMs?receipt:null}
-async function requestScreen(bucket,b){const snapshot=await read(bucket,'snapshot'),s=snapshot?.sessions.find(s=>s.id===b.sessionId);if(!UUID.test(b.id)||!s||s.state!=='live'||Date.now()-snapshot.updatedAt>30000)return json({error:'target_unavailable'},409);const requestedAt=Date.now();await put(bucket,'pending/'+b.id,{id:b.id,kind:'refresh',sessionId:s.id,sessionCreatedMs:s.createdMs,projectKey:snapshot.project?.key,createdAt:requestedAt,expiresAt:requestedAt+15000});return json({id:b.id,requestedAt})}
+async function requestScreen(bucket,b){const snapshot=await read(bucket,'snapshot'),s=snapshot?.sessions.find(s=>s.id===b.sessionId);if(!UUID.test(b.id)||!s||s.state!=='live'||Date.now()-snapshot.updatedAt>=DASHBOARD_STALE_MS)return json({error:'target_unavailable'},409);const requestedAt=Date.now();await put(bucket,'pending/'+b.id,{id:b.id,kind:'refresh',sessionId:s.id,sessionCreatedMs:s.createdMs,projectKey:snapshot.project?.key,createdAt:requestedAt,expiresAt:requestedAt+15000});return json({id:b.id,requestedAt})}
 function cleanUsage(u){const out={};for(const name of USAGE_PROVIDERS){let v=u?.[name];out[name]={source:String(v?.source||'').slice(0,120),observedAt:Number(v?.observedAt)||0,error:String(v?.error||'').slice(0,200),windows:(Array.isArray(v?.windows)?v.windows:[]).filter(w=>typeof w.remainingPercent==='number'&&Number.isFinite(w.remainingPercent)).slice(0,8).map(w=>({label:String(w.label).slice(0,80),group:name==='agy'?String(w.group||'').slice(0,80):'',remainingPercent:Math.min(100,Math.max(0,w.remainingPercent)),resetsAt:Number(w.resetsAt)||0,observedAt:Number(w.observedAt)||Number(v?.observedAt)||0}))}}return out}
 export default {async fetch(req,env){try{
  const base=env.base||'',url=new URL(req.url);if(base&&url.pathname.startsWith(base))url.pathname=url.pathname.slice(base.length)||'/';const p=url.pathname,bucket=env.BUCKET;
@@ -109,7 +109,7 @@ export default {async fetch(req,env){try{
   }
   if(p==='/api/agent/ack'&&UUID.test(b.id)&&['delivered','submitted','accepted','failed','uncertain'].includes(b.status)){
    const pending=await read(bucket,'pending/'+b.id),old=receipts(bucket).get(b.id);if(!pending&&!old)return json({error:'missing'},404);
-   if(SESSION_KINDS.has(pending?.kind)||pending?.kind===USAGE_REFRESH){
+   if(SESSION_KINDS.has(pending?.kind)||pending?.kind===USAGE_REFRESH||pending?.kind===SYNC_REFRESH){
     if(!pending.ack){
      const terminal=typeof b.terminal==='string'&&LOCAL_TERMINAL.test(b.terminal)?b.terminal:undefined;
      const at=Date.now(),ack={status:b.status,at,detail:String(b.detail||'').slice(0,600),terminal};
@@ -129,7 +129,7 @@ export default {async fetch(req,env){try{
  {const r=await userFiles(req,url,bucket);if(r)return r}
  if(p==='/api/screen'&&req.method==='GET'){const snapshot=await read(bucket,'snapshot'),s=snapshot?.sessions.find(s=>s.id===url.searchParams.get('sessionId'));if(!s)return json({error:'unknown_target'},404);const commandId=url.searchParams.get('commandId'),[session,ack]=await Promise.all([currentScreen(bucket,s,snapshot.project?.key),UUID.test(commandId||'')?receipts(bucket).get(commandId)?.ack||null:null]);return json({session,updatedAt:snapshot.updatedAt,ack,receipt:await captureReceipt(bucket,url.searchParams.get('captureId'),s),now:Date.now()})}
  if(p==='/api/sessions/models'&&req.method==='GET')return json({models:SESSION_MODELS});
- const action=p==='/api/usage/refresh'?USAGE_REFRESH:SESSION_ACTIONS.get(p);
+ const action=p==='/api/sync/refresh'?SYNC_REFRESH:p==='/api/usage/refresh'?USAGE_REFRESH:SESSION_ACTIONS.get(p);
  if(action&&req.method==='GET')return actionStatus(bucket,url.searchParams.get('id'),action);
  if(p==='/api/state'&&req.method==='GET'){
   let snapshot=await read(bucket,'snapshot');const wanted=new Set((url.searchParams.get('visible')||'').split(',').slice(0,60));
@@ -161,7 +161,7 @@ export default {async fetch(req,env){try{
   if(p==='/api/commands'&&(!UUID.test(b.id)||typeof b.text!=='string'||(!b.text.trim()&&!b.attachmentIds?.length)||b.text.length>8000))return json({error:'입력 내용을 확인해 주세요.'},400);
   if(p==='/api/commands'&&!b.sessionId&&!ROLES[b.role])return json({error:'unknown_target'},400);
   const s=snapshot?.sessions.find(s=>b.sessionId?s.id===b.sessionId:s.role===b.role);
-  if(!snapshot||Date.now()-snapshot.updatedAt>30000||!s||s.state!=='live')return json({error:'PC 연결과 대상 세션을 확인해 주세요.'},409);
+  if(!snapshot||Date.now()-snapshot.updatedAt>=DASHBOARD_STALE_MS||!s||s.state!=='live')return json({error:'PC 연결과 대상 세션을 확인해 주세요.'},409);
   if(p==='/api/seen'){if(!b.completionId||b.completionId!==s.completionId||s.status!=='done')return json({error:'응답이 변경되었습니다.'},409);await put(bucket,'seen/'+fingerprint(s),{completionId:b.completionId,seenAt:Date.now()});return json({ok:true})}
   if(!['codex','claude','antigravity'].includes(s.agent))return json({error:'작업을 전달할 수 없는 세션입니다.'},403);
   if(b.expectedCreatedMs!==undefined&&b.expectedCreatedMs!==s.createdMs)return json({error:'대상 세션이 변경되었습니다.'},409);

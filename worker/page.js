@@ -1,3 +1,4 @@
+import {DASHBOARD_STALE_MS} from '../shared/dashboard-events.mjs';
 import {REQUEST_CSS,REQUEST_HTML,REQUEST_SCRIPT} from './request-page.js';
 import {DESK_CSS,DESK_SCRIPT} from './window-desk.js';
 import {ATTACH_CSS,ATTACH_SCRIPT} from './chat-attach.js';
@@ -47,7 +48,7 @@ let stateETag='',stateKey='',viewSig='',viewAt=0,viewQueued=false;const viewerId
 let data=null,selected='',visibleIds=new Set(),mode='individual',pending=null,review=null,busy=false,polling=false,failedFetch=false,failCount=0,shownOnline=false,errorNotice='',refreshAgain=false,quickRefreshUntil=0,trackingCommand='',trackingSession='',screenPolling=false,trackingCapture='',serverOffset=0;
 const statusName={queued:'PC 전달 대기',delivered:'입력 전달됨 · 이전 방식',submitted:'입력 제출 확인',accepted:'실행/접수 확인',failed:'전달 실패',uncertain:'실행 여부 확인 필요',expired:'대기 만료'};
 function sessions(){return(data?.snapshot?.sessions||[]).filter(s=>s.state==='live').map(s=>({...s,id:s.id||s.address,label:s.label||data.roles?.[s.role]||s.name||s.role,name:s.name||s.role}))}
-function online(){return !failedFetch&&!!data?.snapshot&&Date.now()+serverOffset-data.snapshot.updatedAt<30000}
+function online(){return !failedFetch&&!!data?.snapshot&&Date.now()+serverOffset-data.snapshot.updatedAt<${DASHBOARD_STALE_MS}}
 function draftKey(id=selected){return 'session-desk:draft:'+(data?.snapshot?.project?.key||location.host)+':'+id}
 function loadDraft(){try{$('prompt').value=localStorage.getItem(draftKey())||''}catch{$('prompt').value=''}pending=null;countChars()}
 function countChars(){$('chars').textContent=$('prompt').value.length+' / 8,000'}

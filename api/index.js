@@ -98,17 +98,29 @@ function loginPage(returnTo,error=''){
  return html(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>로그인 · Herdr Monitor</title><style>${PAGE_CSS}</style></head><body><main><h1>로그인</h1><p class="sub">관리자 비밀번호를 입력하세요.</p>${error?`<p class="err">${esc(error)}</p>`:''}<form method="post" action="/login"><input type="hidden" name="returnTo" value="${esc(returnTo)}"><input type="password" name="password" autocomplete="current-password" autofocus required><button>로그인</button></form></main></body></html>`,error?401:200);
 }
 
-async function login(req,url,env){
- if(req.method==='GET')return loginPage(safeReturn(url.searchParams.get('returnTo')));
- if(req.method!=='POST')return json({error:'method'},405);
-
- const form=new URLSearchParams(await req.text());
- if(!checkPassword(form.get('password')||'',env))return loginPage(safeReturn(form.get('returnTo')),'비밀번호가 올바르지 않습니다.');
- const target=safeReturn(form.get('returnTo'));
+function loginSuccess(target,env){
  const headers=new Headers({...SEC,Location:target});
  headers.append('Set-Cookie',sessionCookie(issueSession(env),env));
  if(target!=='/')headers.append('Set-Cookie',projectEntryCookie(target,issueProjectEntry(target,env),env));
  return new Response(null,{status:303,headers});
+}
+
+async function login(req,url,env){
+ if(req.method==='GET')return loginPage(safeReturn(url.searchParams.get('returnTo')));
+ if(req.method!=='POST')return json({error:'method'},405);
+ const form=new URLSearchParams(await req.text()),target=safeReturn(form.get('returnTo'));
+ if(!checkPassword(form.get('password')||'',env))return loginPage(target,'비밀번호가 올바르지 않습니다.');
+ return loginSuccess(target,env);
+}
+
+function projectLoginModal(target,error=''){
+ const styles=PAGE_CSS+'dialog{box-sizing:border-box;width:min(420px,calc(100% - 32px));border:1px solid #ccd4cc;border-radius:16px;padding:24px;color:inherit;background:#fff}dialog::backdrop{background:#17241cb3}dialog label{display:block;margin:12px 0 4px}dialog input,dialog button{box-sizing:border-box;width:100%}dialog button{margin-top:12px}dialog a{color:inherit}@media(prefers-color-scheme:dark){dialog{background:#1c241f;border-color:#3a493f}}';
+ const markup=`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>프로젝트 인증 · Herdr Monitor</title><style>${styles}</style></head><body>
+ <dialog open aria-labelledby="entry-title"><h1 id="entry-title">프로젝트 모니터링</h1><form method="post" action="${esc(target)}">
+ <label for="entry-password">관리자 비밀번호</label><input id="entry-password" name="password" type="password" autocomplete="current-password" required autofocus>
+ ${error?`<p class="err" role="alert">${esc(error)}</p>`:''}<button type="submit">입장</button></form><p><a href="/">메인 화면으로</a></p></dialog>
+ <script>const modal=document.querySelector('dialog');if(typeof modal.showModal==='function'){modal.close();modal.showModal();modal.addEventListener('cancel',event=>{event.preventDefault();location.assign('/')})}</script></body></html>`;
+ return html(markup,error?401:200);
 }
 
 export async function handle(req,env=process.env){
@@ -135,10 +147,15 @@ export async function handle(req,env=process.env){
   const base='/'+first,isAgent=parts[1]==='api'&&(parts[2]==='agent'||parts[2]==='uploads'&&parts.length===4);
   // Agent calls authenticate with X-Bridge-Key inside the worker; everything else needs the cookie session.
   const authed=isAuthed(req,env);
-  const entry=req.method==='GET'&&(parts.length===1||(parts.length===2&&parts[1]==='requests'));
-  const target=entry?safeReturn(url.pathname):'/';
-  if(entry&&(!authed||!checkProjectEntry(req,target,env)))
-   return Response.redirect(url.origin+'/login?returnTo='+encodeURIComponent(target),302);
+  const target=safeReturn(url.pathname);
+  const entry=target!=='/'&&(req.method==='GET'||req.method==='POST');
+  if(entry&&req.method==='POST'){
+   if(req.headers.get('Origin')!==url.origin)return json({error:'origin'},403);
+   const form=new URLSearchParams(await req.text());
+   if(!checkPassword(form.get('password')||'',env))return projectLoginModal(target,'비밀번호가 올바르지 않습니다.');
+   return loginSuccess(target,env);
+  }
+  if(entry&&(!authed||!checkProjectEntry(req,target,env)))return projectLoginModal(target);
   if(!isAgent&&!authed)return parts[1]==='api'?json({error:'signin_required'},401):Response.redirect(url.origin+'/login?returnTo=%2F',302);
   const response=await worker.fetch(req,{BUCKET:bucketFor(first,env),BRIDGE_KEY:env.BRIDGE_KEY,base,authed});
   if(!entry)return response;

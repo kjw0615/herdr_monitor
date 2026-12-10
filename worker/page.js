@@ -211,13 +211,16 @@ function sourceLines(s){let lines;
 function displayLines(s){const lines=sourceLines(s);return capLines(lines.length&&!fullLog?compactLines(lines):lines,s)}
 function setScroll(p,v){if(Math.abs((p.scrollTop||0)-v)<1)return;p.scrollTop=v}
 function findAnchor(p){for(const c of p.children){const top=Number(c.offsetTop)||0,h=Number(c.offsetHeight)||0;if(top+h>(p.scrollTop||0))return{id:c.dataset.lid,off:(p.scrollTop||0)-top}}return null}
+// 맨 아래 근처를 보고 있었다면 새 내용이 들어와도 맨 아래를 따라간다. 위를 읽는 중이면 그대로 둔다.
+function atBottom(sc){return !!sc.clientHeight&&sc.scrollHeight-(sc.scrollTop||0)-sc.clientHeight<48}
 function paintRaw(panel,s){const p=panel.querySelector('pre'),key=receiptKey(s);
  if(panel.dataset.key!==key){panel.dataset.key=key;panel._shown=null}
  const cols=Math.floor(Number(s.cols))||0;if(cols>=20&&cols<=500){p.style.setProperty('--tcols',String(cols));p.dataset.fit='1'}else{p.style.removeProperty('--tcols');delete p.dataset.fit}
  const lines=displayLines(s),sig=lines.map(l=>l.id+'\u0001'+l.t).join('\u0002');if(panel._shown===sig)return;
- const first=panel._shown===null,anchor=first?null:findAnchor(p);
+ const first=panel._shown===null,stick=!first&&atBottom(p),anchor=first||stick?null:findAnchor(p);
  const nodes=[];lines.forEach((l,i)=>{const sp=document.createElement('span');sp.dataset.lid=String(l.id);sp.textContent=l.t;nodes.push(sp);if(i<lines.length-1)nodes.push(document.createTextNode('\n'))});
  p.replaceChildren(...nodes);panel._shown=sig;
+ if(stick)setScroll(p,p.scrollHeight);
  if(anchor){const el=[...p.children].find(c=>c.dataset.lid===String(anchor.id));if(el)setScroll(p,(Number(el.offsetTop)||0)+anchor.off)}}
 // ── 대화 카드 보기(기본) / 터미널 원문 보기. 원문 pre 는 항상 갱신하고, 카드는 보이는 동안에만 다시 그린다 ──
 function activeScroller(panel){return panelView==='chat'?panel.querySelector('.chatview'):panel.querySelector('pre')}
@@ -225,9 +228,9 @@ function viewTabs(panel){const w=document.createElement('span');w.className='vie
 function setView(v){if(panelView===v)return;panelView=v;try{localStorage.setItem('session-desk:view',v)}catch{}render()}
 function paintChat(panel,s){const c=panel.querySelector('.chatview'),texts=sourceLines(s).map(l=>l.t),sig=texts.join('\n');
  if(panel._chatSig===sig)return;
- const top=c.scrollTop||0;renderChatInto(c,panel,parseChat(texts),s.label);panel._chatSig=sig;
- setScroll(c,top)}
-// 패널을 처음 열거나 대화/원문 보기를 처음 볼 때 한 번만 최신(맨 아래)으로 간다. 이후 갱신은 보던 위치를 건드리지 않는다.
+ const top=c.scrollTop||0,stick=panel._chatSig!==undefined&&atBottom(c);renderChatInto(c,panel,parseChat(texts),s.label);panel._chatSig=sig;
+ setScroll(c,stick?c.scrollHeight:top)}
+// 패널을 처음 열거나 대화/원문 보기를 처음 볼 때 최신(맨 아래)으로 간다. 이후 갱신은 맨 아래를 보고 있을 때만 따라간다.
 function scrollOnce(panel,s){const flag=panelView==='chat'?'_chatPlaced':'_rawPlaced',sc=activeScroller(panel);if(panel[flag]||!sc.clientHeight||!sourceLines(s).length)return;sc.scrollTop=sc.scrollHeight;panel[flag]=true}
 // 상태 요약 배너: 상태 칩 + 마지막 화면 갱신 + 현재 작업/최근 응답 한 줄. 승인·입력 대기는 주황, 오류는 빨강으로 강조한다.
 function paintBanner(panel,s){const b=panel.querySelector('.statusbanner');if(!b)return;

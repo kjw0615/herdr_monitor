@@ -7,7 +7,7 @@ const RESERVED=/^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])$/i;
 const PRIVATE_NAMES=/^(?:AGENTS|CLAUDE|GEMINI|기본셋팅)\.md$/i;
 export const wellFormed=s=>!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
 
-function safePart(value){
+export function safePart(value){
  return typeof value==='string'&&value.length>0&&value.length<=120&&wellFormed(value)
   &&!/^[.\s]|[.\s]$|[\\/:*?"<>|\u0000-\u001f\u007f]/.test(value)&&!value.includes('..')
   &&!RESERVED.test(value.split('.')[0].trim());

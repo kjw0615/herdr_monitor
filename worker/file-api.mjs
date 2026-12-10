@@ -1,3 +1,4 @@
+import {IMAGE_LIMIT,imageMime,imageFileMime} from '../shared/chat-image.mjs';
 import {MAX_FILE_BYTES,MAX_FILE_LIST,MAX_DOCUMENT_CHANGES,cleanFileMetadata,filePayload,fileReference,fileRefKey,fileScope,sameFile,validName,wellFormed} from '../shared/request-files.mjs';
 // 확인요청 .md 파일 API 큐. 명령/캡처 큐(pending/, commands/)와 완전히 별도로 files/ 아래에만 보관한다.
 const FILE_UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -78,7 +79,10 @@ export async function userFiles(req,url,bucket){
  if(req.method==='GET'){
   const id=url.searchParams.get('id');if(!FILE_UUID.test(id||''))return fileJson({error:'bad_request',code:'bad_request'},400);
   const done=await fileRead(bucket,'files/result/'+id);
-  if(done){const {at,...out}=done;return fileJson(out)}
+  if(done){
+   if(done.result?.area==='image'&&Date.now()-done.at>120000){await bucket.delete('files/result/'+id);return fileJson({error:'expired',code:'expired'},410)}
+   const {at,...out}=done;return fileJson(out)
+  }
   const r=await fileRead(bucket,'files/req/'+id);if(!r)return fileJson({error:'unknown_request',code:'unknown_request'},404);
   if(Date.now()>r.expiresAt+FILE_GRACE){const {at,...out}=await fileExpire(bucket,r);return fileJson(out)}
   return fileJson({id,status:'pending'});
@@ -88,9 +92,12 @@ export async function userFiles(req,url,bucket){
  const text=await req.text();if(text.length>1600000)return fileJson({error:'too_large',code:'too_large'},413);
  let b;try{b=JSON.parse(text)}catch{return fileJson({error:'bad_request',code:'bad_request'},400)}
  if(!b||typeof b!=='object'||!FILE_UUID.test(b.id||'')||!['list','read','write'].includes(b.operation))return fileJson({error:'요청 형식을 확인해 주세요.',code:'bad_request'},400);
- const op=b.operation,name=op==='list'?null:b.name,content=op==='write'?b.content:null,baseVersion=op==='write'?b.baseVersion:null;
- const scope=fileScope(b),structured=b.area!==undefined||b.category!=null;
- if(!scope||(op!=='list'&&!fileReference(b)))return fileJson({error:'허용되지 않는 문서 경로입니다.',code:'bad_name'},400);
+ const image=b.area==='image';
+ if(image&&b.operation!=='read')return fileJson({error:'read_only'},403);
+ if(image&&(b.category!=null||!imageFileMime(b.name)))return fileJson({error:'bad_name'},400);
+ const op=image?'read_image':b.operation,name=op==='list'?null:b.name,content=op==='write'?b.content:null,baseVersion=op==='write'?b.baseVersion:null;
+ const scope=image?{area:'image',category:null}:fileScope(b),structured=b.area!==undefined||b.category!=null;
+ if(!scope||(!image&&op!=='list'&&!fileReference(b)))return fileJson({error:'허용되지 않는 문서 경로입니다.',code:'bad_name'},400);
  if(op==='write'&&scope.area!=='check')return fileJson({error:'기획과 처리결과 문서는 읽기 전용입니다.',code:'read_only'},403);
  const payload={operation:op,...(structured?scope:{}),name,content,baseVersion};
  if(op==='write'){
@@ -138,7 +145,15 @@ export async function agentFileResult(p,b,bucket){
  let out;
  if(b.status==='done'){
   const res=b.result,okContent=c=>typeof c==='string'&&fileBytes(c)<=MAX_FILE_BYTES+3,okVersion=v=>/^[a-f0-9]{64}$/.test(v||'');
-  if(r.operation==='list'&&Array.isArray(res?.files)&&res.files.length<=MAX_FILE_LIST){
+  if(r.operation==='read_image'){
+   const {name,mime,size,data}=res||{};
+   if(res?.area==='image'&&name===r.name&&mime&&mime===imageFileMime(name)&&Number.isSafeInteger(size)&&size>0&&size<=IMAGE_LIMIT
+    &&typeof data==='string'&&data.length===4*Math.ceil(size/3)){
+    const bytes=Buffer.from(data,'base64');
+    if(bytes.length===size&&bytes.toString('base64')===data&&imageMime(bytes)===mime)
+     out={id:r.id,status:'done',result:{area:'image',name,mime,size,data}};
+   }
+  }else if(r.operation==='list'&&Array.isArray(res?.files)&&res.files.length<=MAX_FILE_LIST){
    if(r.area===undefined&&res.files.every(f=>validName(f?.name)))
     out={id:r.id,status:'done',result:{files:res.files.map(f=>({name:f.name}))}};
    else if(r.area!==undefined&&res.files.every(f=>f?.area===r.area&&(!r.category||r.category===f.category)&&fileReference(f)))

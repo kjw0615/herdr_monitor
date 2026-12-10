@@ -6,7 +6,6 @@ Vercel + Supabase 기반의 `herdr` 세션 다중 프로젝트 모니터링 대�
 - **`/` (종합 상황판 Session Desk)**: 3D 프로젝트 허브, 카드, 상태 매트릭스를 로그인 없이 확인하고, 로그인하면 남은 사용량·처리할 항목·이벤트 로그까지 표시. 타워나 카드를 두 번 누르면 비밀번호 입력 후 해당 프로젝트 모니터링으로 이동 (화면 파일: `web/dashboard.*`)
 - **`/<프로젝트명>` (개별 모니터링)**: 비밀번호 인증(`ADMIN_PASSWORD` 또는 `config/auth.json`) 후 기존 `monitor-agent`와 동일한 세션 화면/제어 기능 제공
 - **채팅 이미지 첨부**: 입력창의 📎 버튼이나 Ctrl+V 로 PNG·JPEG·WebP 를 메시지당 3장까지 첨부. 브라우저에서 긴 변 2000px·1MB 이하로 줄여 보내며 PC 브릿지가 작업 폴더의 `.session-desk-uploads/` 에 저장
-- **이미지 보기**: 요청파일의 '이미지' 탭에서 PC의 `작업문서/이미지/` 목록을 보고, 누르면 한 장씩 읽어 미리보기(화면 맞춤/원본 크기, 좌우 이동)
 
 ## 배포 및 설정
 1. **Supabase**: `supabase/schema.sql`을 Supabase SQL Editor에서 실행해 `monitor_kv` 테이블 생성

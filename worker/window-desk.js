@@ -16,7 +16,7 @@ export function windowDesk(){
  // 창 위치·제외·최대화는 receiptKey(프로젝트:세션:생성시각)로 보관해 패널을 다시 만들어도 유지한다.
  const geo=new Map(),off=new Set(),drafts=new Map();
  const media=window.matchMedia?.('(min-width:641px)');
- let on=false,maxKey='',zTop=1,focusWanted='';
+ let on=false,maxKey='',zTop=1,focusWanted='',entered=false;
  const grid=$('terminalGrid');
  const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
  const find=id=>sessions().find(s=>s.id===id);
@@ -55,6 +55,7 @@ export function windowDesk(){
  // 우선순위: 승인·입력 필요 → 작업 중 → 대기·완료. 높은 창부터 큰 칸에 넣고, 창이 칸보다 많으면 마지막 칸을 나눠 쓴다.
  const priority=s=>['blocked','needs_input','waiting_for_input'].includes(s?.status)?0:['working','running'].includes(s?.status)?1:2;
  function applyAll(zones){
+  if(maxKey)setMax('');
   const list=panels().map(p=>[p,find(p.dataset.sessionId)]).filter(x=>x[1]).sort((a,b)=>priority(a[1])-priority(b[1]));if(!list.length)return;
   const slots=[...zones].sort((a,b)=>b[2]*b[3]-a[2]*a[3]);
   if(list.length>slots.length){
@@ -65,7 +66,7 @@ export function windowDesk(){
   focus(list[0][0].dataset.sessionId);
  }
  function smart(){
-  if(maxKey)setMax('');menu(null);
+  menu(null);
   const n=panels().length;if(!n)return;
   applyAll(n<=4?[[[0,0,1,1]],LAYOUTS[1][1],LAYOUTS[3][1],LAYOUTS[5][1]][n-1]:gridZones(n));
  }
@@ -81,6 +82,7 @@ export function windowDesk(){
  }
  function exclude(id){
   const s=find(id);if(!s)return;off.add(receiptKey(s));menu(null);
+  if(maxKey===receiptKey(s))maxKey='';
   if(selected===id){const next=shown(sessions())[0];if(next){selected=next.id;loadDraft()}}
   render();queueView();
  }
@@ -203,6 +205,7 @@ export function windowDesk(){
  let target='',opener=null,timer=0;
  function menu(id,button){
   clearTimeout(timer);target=id||'';popup.hidden=!id;if(!id)return;opener=button;
+  maxBtn.textContent=maxedId()===id?'❐ 최대화 해제':'□ 최대화';
   hint.textContent='칸 클릭: '+(find(id)?.label||'')+' 창만 이동 · 아래 버튼: 전체 배치';
   const r=button.getBoundingClientRect(),w=popup.offsetWidth,h=popup.offsetHeight;
   popup.style.left=clamp(r.right-w,8,Math.max(8,window.innerWidth-w-8))+'px';
@@ -211,13 +214,13 @@ export function windowDesk(){
  function closeSoon(){clearTimeout(timer);timer=setTimeout(()=>menu(null),350)}
  popup.onpointerenter=()=>clearTimeout(timer);
  popup.onpointerleave=e=>{if(e.pointerType==='mouse')closeSoon()};
- maxBtn.onclick=()=>{const id=target;menu(null);if(id)setMax(id)};
+ maxBtn.onclick=()=>{const id=target;menu(null);if(id)setMax(maxedId()===id?'':id)};
  for(const [name,zones] of LAYOUTS){
   const box=el('div','','snap-layout'),mini=el('div','','snap-mini');
   zones.forEach((z,i)=>{
    const b=el('button',String(i+1));b.type='button';b.setAttribute('aria-label',name+' 레이아웃 '+(i+1)+'번 칸');
    Object.assign(b.style,{left:'calc('+z[0]*100+'% + 2px)',top:'calc('+z[1]*100+'% + 2px)',width:'calc('+z[2]*100+'% - 4px)',height:'calc('+z[3]*100+'% - 4px)'});
-   b.onclick=()=>{const id=target,p=panelOf(id);menu(null);if(!p)return;front(p);snap(p,z);focus(id)};mini.append(b);
+   b.onclick=()=>{const id=target,p=panelOf(id);menu(null);if(!p)return;if(maxKey)setMax('');front(p);snap(p,z);focus(id)};mini.append(b);
   });
   const all=el('button',name+' 전체 적용','btn');all.type='button';all.onclick=()=>{menu(null);applyAll(zones)};
   box.append(mini,all);layouts.append(box);
@@ -238,6 +241,8 @@ export function windowDesk(){
   }
   if(!on)return;
   rescale();
+  // 처음 들어오면 맨 앞 세션을 집중 모드(최대화)로 보여준다.
+  if(!entered){const first=panels().map(p=>find(p.dataset.sessionId)).find(s=>s&&!excluded(s));if(first){entered=true;maxKey=receiptKey(first);if(selected!==first.id){selected=first.id;loadDraft()}}}
   const {W,H}=size(),m=maxedId();if(!m)maxKey='';
   document.body.classList.toggle('maxed',!!m);
   if(W&&H){
@@ -298,8 +303,8 @@ body.desk .session-panel .snap-button,body.desk .session-panel .panel-exclude{ba
 body.desk .session-panel .snap-button:hover{background:#7f8c8d55}
 body.desk .session-panel .panel-exclude:hover{background:#d9534f;color:#fff}
 body.desk .session-panel .panelhead .log-toggle,body.desk .session-panel .panelhead .app-view,body.desk .session-panel .panelhead .close-session,body.desk .session-panel .view-tabs{display:none}
-body.desk .session-panel.maximized .panelhead{cursor:default;touch-action:auto}
-body.desk .session-panel.maximized .panelhead .snap-button,body.desk .session-panel.maximized .panel-exclude,body.desk .session-panel.maximized .rz{display:none}
+body.desk .session-panel.maximized .panelhead{cursor:default;touch-action:auto;flex-wrap:wrap;justify-content:flex-end}
+body.desk .session-panel .snap-button{order:1}body.desk .session-panel .panel-exclude{order:2}
 body.desk .session-panel.maximized .panelhead .log-toggle:not([hidden]),body.desk .session-panel.maximized .panelhead .app-view:not([hidden]),body.desk .session-panel.maximized .panelhead .close-session:not([hidden]){display:inline-block;background:var(--surface);color:var(--ink)}
 body.desk .session-panel.maximized .view-tabs{display:inline-flex;background:var(--surface);flex-shrink:0}
 body.desk .session-panel .terminalbar{display:none}

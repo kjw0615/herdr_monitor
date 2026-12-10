@@ -16,7 +16,7 @@ import {mergeUsage} from './usage-state.mjs';
 import {USAGE_REFRESH} from '../shared/usage-state.mjs';
 import {activityState} from './activity-state.mjs';
 import {readLatestScreen} from './screen.mjs';
-import {createFileHandler} from './request-files.mjs';
+import {collectRequestFiles,createFileHandler,payloadHash} from './request-files.mjs';
 import {createTranscriptStore} from './transcript.mjs';
 import {SYNC_MS,identity,screenHash,commandMemory} from './lightweight.mjs';
 const exec=promisify(execFile);
@@ -83,7 +83,8 @@ export async function runBridge(config){
    usage=mergeUsage(usage,{claude:await readClaudeCache(config.usageDir||defaultCacheDir())});
   }
   const hashes=new Map();const updates=sessions.map(s=>{if(typeof s.text!=='string')return s;const fp=identity(s),hash=screenHash(s);hashes.set(fp,hash);if(sentHashes.get(fp)!==hash)return s;const {text,transcript,screenUpdatedAt,...summary}=s;return summary});
-  const accepted=await call('/api/agent/sync',{sessions:updates,usage});if(commandEpoch===Infinity)commandEpoch=accepted.now;if(!Number.isFinite(commandEpoch))throw Error('Server command epoch unavailable');for(const[fp,hash]of hashes)sentHashes.set(fp,hash);nextSync=Date.now()+SYNC_MS;
+  const requestFiles=await collectRequestFiles(workspace).catch(()=>undefined);
+  const accepted=await call('/api/agent/sync',{sessions:updates,usage,requestFiles});if(commandEpoch===Infinity)commandEpoch=accepted.now;if(!Number.isFinite(commandEpoch))throw Error('Server command epoch unavailable');for(const[fp,hash]of hashes)sentHashes.set(fp,hash);nextSync=Date.now()+SYNC_MS;
  };
  try{await syncScreens();
  for(;;){try{

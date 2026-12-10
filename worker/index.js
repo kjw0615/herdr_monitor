@@ -1,3 +1,4 @@
+import {cleanFileMetadata} from '../shared/request-files.mjs';
 import {LOCAL_TERMINAL,SESSION_ACTIONS,SESSION_CREATE,SESSION_KINDS,SESSION_MODELS,UUID_V4 as UUID,terminalOptions,sessionOptions} from '../shared/session-create.mjs';
 import { HTML as RAW_HTML } from './page.js';
 import {readFileSync} from 'node:fs';
@@ -91,7 +92,9 @@ export default {async fetch(req,env){try{
   if(p==='/api/agent/sync'){
    const prevSnap=await read(bucket,'snapshot'),prevByFp=new Map((prevSnap?.sessions||[]).map(x=>[fingerprint(x),x]));
    const sessions=(Array.isArray(b.sessions)?b.sessions:[]).slice(0,60).filter(s=>s&&ID.test(s.id||s.address)).map(s=>{const id=s.id||s.address;const v={id,address:id,role:String(s.role||s.name||id).slice(0,100),name:String(s.name||s.role||id).slice(0,100),label:String(s.label||ROLES[s.role]||s.name||id).slice(0,120),agent:['codex','claude','antigravity'].includes(s.agent)?s.agent:'unknown',createdMs:Number(s.createdMs)||0,state:String(s.state||'unknown').slice(0,30),status:String(s.status||'').slice(0,80),completionId:String(s.completionId||'').slice(0,180),text:String(s.text||'').slice(-48000),turn:Number(s.turn)||0,cols:Math.min(500,Math.max(0,Math.floor(Number(s.cols))||0)),screenUpdatedAt:Number(s.screenUpdatedAt)||0};const old=prevByFp.get(fingerprint(v));if(!Object.hasOwn(s,'text')&&old){v.text=old.text;v.transcript=old.transcript;v.screenUpdatedAt=old.screenUpdatedAt}v.summary=Object.hasOwn(s,'text')?String(s.text||'').split(/\r?\n/).filter(x=>x.trim()).slice(-2).join(' ').slice(-180):old?.summary||'';const tr=cleanTranscript(s.transcript,v.text);if(tr&&staleTr(old?.transcript,tr)){v.text=old.text;v.transcript=old.transcript;v.screenUpdatedAt=old.screenUpdatedAt}else if(tr)v.transcript=tr;return {...v,canSend:v.agent!=='unknown'}});
-     await put(bucket,'snapshot',{updatedAt:Date.now(),sessions,usage:mergeUsage(prevSnap?.usage,cleanUsage(b.usage)),project:{name:String(b.project?.name||'workspace').slice(0,100),key:String(b.project?.key||'legacy').slice(0,100)},version:2});
+   const projectKey=String(b.project?.key||'legacy').slice(0,100);
+   const requestFiles=cleanFileMetadata(b.requestFiles)??(prevSnap?.project?.key===projectKey?prevSnap.requestFiles:undefined);
+     await put(bucket,'snapshot',{updatedAt:Date.now(),sessions,requestFiles,usage:mergeUsage(prevSnap?.usage,cleanUsage(b.usage)),project:{name:String(b.project?.name||'workspace').slice(0,100),key:projectKey},version:2});
    const commands=await pendingCommands(bucket);
    return json({now:Date.now(),commands:commands.filter(c=>c.kind!=='refresh'),captures:commands.filter(c=>c.kind==='refresh')});
   }
@@ -121,6 +124,7 @@ export default {async fetch(req,env){try{
  if(p==='/api/state'&&req.method==='GET'){
   let snapshot=await read(bucket,'snapshot');const wanted=new Set((url.searchParams.get('visible')||'').split(',').slice(0,60));
   if(snapshot)snapshot.sessions=await Promise.all(snapshot.sessions.map(async s=>wanted.has(fingerprint(s))?currentScreen(bucket,s,snapshot.project?.key):summary(s)));
+  if(snapshot&&!authed){const {requestFiles:_privateFiles,...publicSnapshot}=snapshot;snapshot=publicSnapshot}
   const seen=Object.fromEntries(await Promise.all((snapshot?.sessions||[]).map(async s=>[fingerprint(s),(await read(bucket,'seen/'+fingerprint(s)))?.completionId||''])));
   const value={auth:authed,roles:ROLES,snapshot,seen},version={...value,snapshot:snapshot?{...snapshot,updatedAt:0}:null};
   const etag='"'+await digest(JSON.stringify(version))+'"',extra={...headers,ETag:etag,'X-Server-Now':String(Date.now()),'X-Snapshot-At':String(snapshot?.updatedAt||0)};

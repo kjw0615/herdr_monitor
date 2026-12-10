@@ -99,7 +99,7 @@ async function refreshUsage(){const projectKey=data?.snapshot?.project?.key;if(u
   const until=Date.now()+90000;
   while(Date.now()<until){await new Promise(done=>setTimeout(done,1500));let v;try{const r=await fetch('/api/usage/refresh?id='+id,{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)continue;v=await r.json()}catch{continue}
    const detail=v.detail||'';
-   if(v.status==='accepted'){await refresh();setTimeout(refresh,3000);return show('사용량을 갱신했습니다.','ok')}
+   if(v.status==='accepted'){await refresh();setTimeout(refresh,3000);return show(detail||'사용량을 갱신했습니다.',detail?'warn':'ok')}
    if(v.status==='failed')return show('갱신 실패'+(detail?': '+detail:''),'bad');
    if(v.status==='uncertain')return show(detail||'갱신 여부를 확인하지 못했습니다.','warn')}
   show('응답이 없습니다. PC 연결을 확인해 주세요.','warn')

@@ -1,0 +1,38 @@
+<div class="app">
+ <header>
+  <div id="badges"></div>
+  <div class="title"><h1>Session Desk</h1></div>
+  <div class="clock"><span id="time"></span><span id="date"></span><span class="status" id="status" role="status"></span> <button type="button" class="login" id="loginButton" hidden>로그인</button></div>
+ </header>
+ <main>
+  <aside class="col">
+   <section class="panel"><div class="head"><h2>AI별 남은 사용량</h2></div><div id="usage"></div></section>
+   <section class="panel" id="todoBox"><div class="head"><h2>지금 처리할 것</h2><span class="sub" id="todoCount"></span></div><div class="scroll" id="todo"></div></section>
+  </aside>
+  <div class="col mid">
+   <section class="panel" id="stage" aria-label="프로젝트 3D 허브">
+    <div id="view"><div id="world"><div class="orbit"></div></div></div>
+    <p class="none" id="none" hidden>연결된 프로젝트가 없습니다.</p>
+   </section>
+   <div id="strip" aria-label="프로젝트 카드"></div>
+   <div class="pager" id="pager" hidden><button type="button" id="prev" aria-label="이전 프로젝트 카드">‹</button><span id="pageNo" aria-live="polite"></span><button type="button" id="next" aria-label="다음 프로젝트 카드">›</button></div>
+  </div>
+  <aside class="col">
+   <section class="panel" id="matrixBox"><div class="head"><h2>프로젝트 상태 매트릭스</h2></div><div class="scroll"><table id="matrix" aria-label="프로젝트별 세션 상태 건수"><thead></thead><tbody></tbody><tfoot></tfoot></table></div></section>
+   <section class="panel" id="selBox"><div class="head"><h2>선택 프로젝트</h2><span class="sub" id="selName"></span></div><div class="scroll" id="sel" aria-live="polite"></div></section>
+  </aside>
+ </main>
+ <section class="panel" id="log">
+  <div class="head"><h2>실시간 이벤트 로그</h2></div>
+  <div id="alerts"></div>
+  <div class="scroll"><table aria-label="실시간 이벤트"><tbody id="rows"></tbody></table></div>
+ </section>
+</div>
+<dialog id="auth" aria-labelledby="authTitle">
+ <form id="authForm">
+  <h2 id="authTitle">로그인</h2>
+  <input type="password" id="password" autocomplete="current-password" aria-label="비밀번호" placeholder="비밀번호" required>
+  <p class="err" id="authError" role="alert"></p>
+  <div class="actions"><button type="button" id="authCancel">취소</button><button class="primary" id="authOk">확인</button></div>
+ </form>
+</dialog>

@@ -6,9 +6,10 @@ import os from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {discover,samePath,matchesSession} from './discovery.mjs';
-import {SESSION_CREATE,SESSION_OPEN_APP,UUID_V4} from '../shared/session-create.mjs';
+import {SESSION_CREATE,SESSION_KINDS,SESSION_OPEN_APP,UUID_V4} from '../shared/session-create.mjs';
 import {launchSession} from './session-create.mjs';
 import {openSessionInApp} from './session-app-view.mjs';
+import {closeSession} from './session-close.mjs';
 import {deliver,mailboxEntry as entry} from './delivery.mjs';
 import {collectUsage,readClaudeCache,defaultCacheDir} from './usage.mjs';
 import {mergeUsage} from './usage-state.mjs';
@@ -88,7 +89,7 @@ export async function runBridge(config){
   const nextVisible=new Set((work.visible||[]).map(identity));if([...nextVisible].sort().join('|')!==[...visible].sort().join('|'))nextSync=0;visible=nextVisible;
   if(first){console.log('First sync accepted: '+sessions.length+' role sessions.');first=false}
   for(const c of commands||[]){
-   if(c?.kind===SESSION_CREATE||c?.kind===SESSION_OPEN_APP){
+   if(SESSION_KINDS.has(c?.kind)){
     if(c.projectKey!==key||typeof c.id!=='string'||!UUID_V4.test(c.id)||!(c.expiresAt>work.now+Date.now()-receivedAt))continue;
     if(!recent.get(c.id)){
      const uncertain={status:'uncertain',detail:'요청이 이미 처리됐을 수 있습니다. Herdr에서 먼저 확인해 주세요.',at:Date.now()};
@@ -96,7 +97,8 @@ export async function runBridge(config){
      if(Number.isFinite(c.createdAt)&&c.createdAt>=commandEpoch){
       const target=sessions.find(s=>s.id===c.terminal&&s.createdMs===c.createdMs);
       const result=c.kind===SESSION_CREATE?await launchSession({request:c,workspace,hcCall})
-       :await openSessionInApp({request:c,target,workspace,appCall,hcCall});
+       :c.kind===SESSION_OPEN_APP?await openSessionInApp({request:c,target,workspace,appCall,hcCall})
+       :await closeSession({request:c,target,workspace,hcCall});
       recent.set(c.id,{...result,at:Date.now()});
       if(result.terminal)nextSync=0;
      }

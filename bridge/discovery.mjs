@@ -13,7 +13,8 @@ function attachArgv(argv){
  return flag>=0&&/^\s*(?:&\s*)?(?:"[^"]*[\\/]hc(?:\.exe)?"|'[^']*[\\/]hc(?:\.exe)?'|(?:[^\s"']*[\\/])?hc(?:\.exe)?)\s+attach(?:\s|$)/i.test(argv[flag+1]||'');
 }
 const isAttachWrapper=g=>attachArgv(g.argv)||attachArgv(g.foreground?.argv);
-const sessionAgent=(g,fallback)=>detectAgent(g.status?.app||g.foreground?.argv?.join(' ')||g.foreground?.name||g.argv?.[0]||fallback);
+const sessionAgent=(g,fallback)=>detectAgent(g.status?.app)||detectAgent(g.foreground?.argv?.[0])
+ ||detectAgent(g.foreground?.name)||detectAgent(g.argv?.[0])||detectAgent(fallback);
 export function matchesSession(g,target,workspace){
  return g.state==='live'&&!isAttachWrapper(g)&&samePath(g.cwd,workspace)&&(g.name||target.id)===target.name
   &&(Number(g.created_ms)||0)===target.createdMs&&sessionAgent(g)===target.agent;
@@ -21,7 +22,7 @@ export function matchesSession(g,target,workspace){
 export async function discover({hcCall,workspace,visible=null}){
  const ls=JSON.parse(await hcCall(['ls','--json'])),out=[];
  for(const t of ls.terminals||[]){
-  if(t.state!=='live'||!samePath(t.cwd,workspace)||!detectAgent(t.agent))continue;
+  if(t.state!=='live'||!samePath(t.cwd,workspace))continue;
   const g=JSON.parse(await hcCall(['get',t.address]));
   const agent=sessionAgent(g,t.agent);
   if(!agent||isAttachWrapper(g)||!samePath(g.cwd,workspace)||g.state!=='live')continue;

@@ -1,4 +1,4 @@
-import {LOCAL_TERMINAL,SESSION_CREATE,SESSION_OPEN_APP,UUID_V4 as UUID,appViewOptions,sessionOptions} from '../shared/session-create.mjs';
+import {LOCAL_TERMINAL,SESSION_ACTIONS,SESSION_CREATE,SESSION_KINDS,UUID_V4 as UUID,terminalOptions,sessionOptions} from '../shared/session-create.mjs';
 import { HTML as RAW_HTML } from './page.js';
 import {readFileSync} from 'node:fs';
 import {mergeUsage,USAGE_PROVIDERS} from '../shared/usage-state.mjs';
@@ -40,7 +40,7 @@ function remember(bucket,id,value){const m=receipts(bucket);m.delete(id);m.set(i
 async function digest(value){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));return [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 const commandHash=c=>digest(JSON.stringify([c.sessionId||c.role,String(c.text).trim(),...(c.expectedCreatedMs===undefined?[]:[c.expectedCreatedMs])]));
 async function queueSession(bucket,b,snapshot,kind){
- const options=kind===SESSION_CREATE?sessionOptions(b):appViewOptions(b);
+ const options=kind===SESSION_CREATE?sessionOptions(b):terminalOptions(b);
  if(typeof b?.id!=='string'||!UUID.test(b.id)||!options)return json({error:'세션 생성 옵션을 확인해 주세요.'},400);
  if(!snapshot?.project?.key||b.projectKey!==snapshot.project.key)return json({error:'프로젝트 연결이 변경되었습니다.'},409);
  const hash=await digest(JSON.stringify([kind,b.projectKey,options]));
@@ -53,7 +53,7 @@ async function queueSession(bucket,b,snapshot,kind){
  if(now-snapshot.updatedAt>30000)return json({error:'PC 연결을 확인해 주세요.'},409);
  const list=await bucket.list({prefix:'pending/',limit:1000});
  if(list.objects.length>=100)return json({error:'대기 요청 한도에 도달했습니다.'},429);
- if(kind===SESSION_OPEN_APP&&!snapshot.sessions.some(s=>s.id===options.terminal&&s.createdMs===options.createdMs&&s.state==='live'&&s.canSend))
+ if(kind!==SESSION_CREATE&&!snapshot.sessions.some(s=>s.id===options.terminal&&s.createdMs===options.createdMs&&s.state==='live'&&s.canSend))
   return json({error:'대상 세션이 변경되었습니다.'},409);
  const pending={id:b.id,kind,projectKey:b.projectKey,...options,requestHash:hash,createdAt:now,expiresAt:now+600000};
  await put(bucket,'pending/'+b.id,pending);
@@ -97,7 +97,7 @@ export default {async fetch(req,env){try{
   }
   if(p==='/api/agent/ack'&&UUID.test(b.id)&&['delivered','submitted','accepted','failed','uncertain'].includes(b.status)){
    const pending=await read(bucket,'pending/'+b.id),old=receipts(bucket).get(b.id);if(!pending&&!old)return json({error:'missing'},404);
-   if(pending?.kind===SESSION_CREATE||pending?.kind===SESSION_OPEN_APP){
+   if(SESSION_KINDS.has(pending?.kind)){
     if(!pending.ack){
      const terminal=typeof b.terminal==='string'&&LOCAL_TERMINAL.test(b.terminal)?b.terminal:undefined;
      const at=Date.now(),ack={status:b.status,at,detail:String(b.detail||'').slice(0,600),terminal};
@@ -115,7 +115,7 @@ export default {async fetch(req,env){try{
  if((p==='/'||p==='/requests')&&req.method==='GET')return new Response(pageHtml(base),{headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});
  {const r=await userFiles(req,url,bucket);if(r)return r}
  if(p==='/api/screen'&&req.method==='GET'){const snapshot=await read(bucket,'snapshot'),s=snapshot?.sessions.find(s=>s.id===url.searchParams.get('sessionId'));if(!s)return json({error:'unknown_target'},404);const commandId=url.searchParams.get('commandId'),[session,ack]=await Promise.all([currentScreen(bucket,s,snapshot.project?.key),UUID.test(commandId||'')?receipts(bucket).get(commandId)?.ack||null:null]);return json({session,updatedAt:snapshot.updatedAt,ack,receipt:await captureReceipt(bucket,url.searchParams.get('captureId'),s),now:Date.now()})}
- const sessionAction=p==='/api/sessions/create'?SESSION_CREATE:p==='/api/sessions/open-app'?SESSION_OPEN_APP:null;
+ const sessionAction=SESSION_ACTIONS.get(p);
  if(sessionAction&&req.method==='GET')return sessionRequestStatus(bucket,url.searchParams.get('id'),sessionAction);
  if(p==='/api/state'&&req.method==='GET'){
   let snapshot=await read(bucket,'snapshot');const wanted=new Set((url.searchParams.get('visible')||'').split(',').slice(0,60));

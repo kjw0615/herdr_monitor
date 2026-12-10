@@ -1,4 +1,4 @@
-import {MAX_FILE_BYTES,MAX_FILE_LIST,cleanFileMetadata,filePayload,fileReference,fileScope,sameFile,validName,wellFormed} from '../shared/request-files.mjs';
+import {MAX_FILE_BYTES,MAX_FILE_LIST,MAX_DOCUMENT_CHANGES,cleanFileMetadata,filePayload,fileReference,fileRefKey,fileScope,sameFile,validName,wellFormed} from '../shared/request-files.mjs';
 // 확인요청 .md 파일 API 큐. 명령/캡처 큐(pending/, commands/)와 완전히 별도로 files/ 아래에만 보관한다.
 const FILE_UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const FILE_HEADERS={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY'};
@@ -11,6 +11,54 @@ const filePut=(b,k,v)=>b.put(k,JSON.stringify(v),{httpMetadata:{contentType:'app
 const fileBytes=s=>new TextEncoder().encode(s).length;
 const fileHex=async s=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))].map(x=>x.toString(16).padStart(2,'0')).join('');
 export {validName as fileNameOk};
+
+const validVersion=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+const cacheableContent=value=>typeof value==='string'&&wellFormed(value)&&!value.includes('\u0000')&&fileBytes(value)<=MAX_FILE_BYTES;
+const documentsPrefix=async projectKey=>'files/documents/'+await fileHex(projectKey)+'/';
+const documentKey=async (prefix,ref)=>prefix+await fileHex(fileRefKey(ref));
+async function documentVersions(bucket,prefix){
+ const files=await bucket.listDocumentVersions(prefix);
+ return files.flatMap(doc=>{
+  const ref=fileReference(doc);
+  return ref&&validVersion(doc.version)?[{...ref,version:doc.version}]:[];
+ });
+}
+async function cachedDocument(bucket,projectKey,ref){
+ const prefix=await documentsPrefix(projectKey),key=await documentKey(prefix,ref);
+ const doc=await fileRead(bucket,key);
+ return doc&&sameFile(ref,doc)&&validVersion(doc.version)&&cacheableContent(doc.content)?doc:null;
+}
+async function updateDocument(bucket,prefix,doc,expectedVersion){
+ const ref=fileReference(doc),key=await documentKey(prefix,ref),prior=await fileRead(bucket,key);
+ if((prior?.version??null)===doc.version)return true;
+ if(expectedVersion!==undefined&&(prior?.version??null)!==expectedVersion)return false;
+ const value=doc.version===null?null:{...ref,version:doc.version,content:doc.content};
+ return bucket.changeDocument(key,value,prior?.version??null);
+}
+
+export async function agentDocuments(p,b,bucket){
+ if(p!=='/api/agent/file-versions'&&p!=='/api/agent/file-documents')return null;
+ const snapshot=await fileRead(bucket,'snapshot'),projectKey=snapshot?.project?.key;
+ if(!projectKey||projectKey==='legacy'||b?.projectKey!==projectKey)return fileJson({error:'project_mismatch'},409);
+ const prefix=await documentsPrefix(projectKey);
+ if(p==='/api/agent/file-versions')return fileJson({files:await documentVersions(bucket,prefix)});
+ if(!Array.isArray(b.changed)||!b.changed.length||b.changed.length>MAX_DOCUMENT_CHANGES)
+  return fileJson({error:'invalid_documents'},400);
+ const changes=new Map();
+ for(const input of b.changed){
+  const ref=fileReference(input);
+  if(!ref||input.area===undefined)return fileJson({error:'invalid_document_path'},400);
+  if(input.previousVersion!==null&&!validVersion(input.previousVersion))return fileJson({error:'invalid_previous_version'},400);
+  if(input.version!==null&&(!validVersion(input.version)||!cacheableContent(input.content)||await fileHex(input.content)!==input.version))
+   return fileJson({error:'invalid_document_version'},400);
+  const key=fileRefKey(ref);
+  if(changes.has(key))return fileJson({error:'duplicate_document'},400);
+  changes.set(key,{...ref,version:input.version,content:input.content,previousVersion:input.previousVersion});
+ }
+ for(const doc of changes.values())if(!await updateDocument(bucket,prefix,doc,doc.previousVersion))
+  return fileJson({error:'document_version_conflict'},409);
+ return fileJson({ok:true});
+}
 
 async function fileExpire(bucket,r){
  // ACK가 오지 않은 요청만 만료 처리한다. 이미 결과가 있으면 그대로 둔다.
@@ -53,9 +101,13 @@ export async function userFiles(req,url,bucket){
  const hash=await fileHex(filePayload(payload)),previous=await fileRead(bucket,'files/req/'+b.id);
  if(previous){if(previous.hash!==hash)return fileJson({error:'ID 충돌',code:'id_conflict'},409);return fileJson({id:b.id,status:'queued',duplicate:true})}
  const snapshot=await fileRead(bucket,'snapshot'),projectKey=snapshot?.project?.key;
- if(!snapshot||Date.now()-snapshot.updatedAt>30000)return fileJson({error:'PC 연결을 확인해 주세요.',code:'bridge_offline'},409);
  if(b.projectKey!==undefined&&b.projectKey!==projectKey)return fileJson({error:'프로젝트 연결이 변경되었습니다.',code:'project_mismatch'},409);
  if(!projectKey||projectKey==='legacy')return fileJson({error:'프로젝트가 연결되지 않았습니다.',code:'project_unbound'},409);
+ if(op==='read'){
+  const result=await cachedDocument(bucket,projectKey,fileReference(payload));
+  if(result)return fileJson({id:b.id,status:'done',result});
+ }
+ if(Date.now()-snapshot.updatedAt>30000)return fileJson({error:'PC 연결을 확인해 주세요.',code:'bridge_offline'},409);
  if(await fileCleanup(bucket)>=300)return fileJson({error:'파일 요청 기록 한도에 도달했습니다.',code:'busy'},429);
  const pending=await bucket.list({prefix:'files/pending/',limit:100});if(pending.objects.length>=20)return fileJson({error:'처리 중인 요청이 많습니다.',code:'busy'},429);
  const now=Date.now(),r={id:b.id,...payload,hash,projectKey,createdAt:now,expiresAt:now+FILE_TTL};
@@ -95,6 +147,13 @@ export async function agentFileResult(p,b,bucket){
    out={id:r.id,status:'done',result:{...fileReference(r),content:res.content,version:res.version}};
  }else out={id:r.id,status:'failed',code:String(b.code||'failed').replace(/[^a-z_]/g,'').slice(0,40)||'failed',error:String(b.error||'파일 요청을 처리하지 못했습니다.').slice(0,300)};
  if(!out)out={id:r.id,status:'failed',code:'invalid_result',error:'PC 응답 형식이 올바르지 않습니다.'};
+ if(r.operation==='write'&&out.status==='done'){
+  const doc=out.result;
+  if(!cacheableContent(doc.content)||await fileHex(doc.content)!==doc.version)
+   return fileJson({error:'invalid_document_version'},400);
+  const prefix=await documentsPrefix(r.projectKey);
+  if(!await updateDocument(bucket,prefix,doc))return fileJson({error:'document_write_retry'},503);
+ }
  await filePut(bucket,'files/result/'+r.id,{...out,at:Date.now()});
  // 결과가 정해졌으니 저장 내용은 더 보관하지 않는다.
  await filePut(bucket,'files/req/'+r.id,{...r,content:null});await bucket.delete('files/pending/'+r.id);

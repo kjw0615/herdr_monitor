@@ -21,7 +21,7 @@ export const SESSION_MODELS={
  ],
  claude:[
   DEFAULT_MODEL,
-  {id:'fable',label:'Fable 5.2 (사용 크레딧 필요)'},
+  {id:'fable',label:'Fable 5.2'},
   {id:'opus',label:'Opus 5.5'},
   {id:'sonnet',label:'Sonnet 5.5'},
   {id:'haiku',label:'Haiku 5.5'},

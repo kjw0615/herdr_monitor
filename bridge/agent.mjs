@@ -11,8 +11,9 @@ import {launchSession} from './session-create.mjs';
 import {openSessionInApp} from './session-app-view.mjs';
 import {closeSession} from './session-close.mjs';
 import {deliver,mailboxEntry as entry} from './delivery.mjs';
-import {collectUsage,readClaudeCache,defaultCacheDir} from './usage.mjs';
+import {collectUsage,readClaudeCache,defaultCacheDir,refreshAgyUsage} from './usage.mjs';
 import {mergeUsage} from './usage-state.mjs';
+import {USAGE_REFRESH} from '../shared/usage-state.mjs';
 import {activityState} from './activity-state.mjs';
 import {readLatestScreen} from './screen.mjs';
 import {createFileHandler} from './request-files.mjs';
@@ -68,7 +69,7 @@ export async function runBridge(config){
  };
  const files=createFileHandler({workspace,journal:fileJournal,save});
  let failures=0,first=true,usage={},usagePending=false;
- let sessions=[],nextSync=0,syncPending=false,visible=new Set();const following=new Map(),sentHashes=new Map();
+ let sessions=[],nextSync=0,syncPending=null,visible=new Set();const following=new Map(),sentHashes=new Map();
  const store=createTranscriptStore(),tkey=t=>({projectKey:key,id:t.id,createdMs:t.createdMs});
  const publishScreen=async(t,{text,session,captureId=''})=>{const clean=redact(text);store.addCapture(tkey(t),clean,{observedAt:Date.now()});const r=store.render(tkey(t)),screen={text:r?r.text:clean,transcript:r?.transcript,...activityState(session,text,t.agent)},fp=identity(t),hash=screenHash(screen);
   if(!captureId&&sentHashes.get(fp)===hash)return;
@@ -83,12 +84,37 @@ export async function runBridge(config){
  };
  try{await syncScreens();
  for(;;){try{
-  if(Date.now()>=nextSync&&!syncPending){syncPending=true;syncScreens().catch(e=>console.log('Screen sync retry:',redact(e.message))).finally(()=>{syncPending=false})}
+  if(Date.now()>=nextSync&&!syncPending)syncPending=syncScreens().catch(e=>console.log('Screen sync retry:',redact(e.message))).finally(()=>{syncPending=null});
   const work=await call('/api/agent/work',{projectKey:key}),receivedAt=Date.now();
   const {commands,captures=[],fileRequests=[]}=work,refreshed=new Set();
   const nextVisible=new Set((work.visible||[]).map(identity));if([...nextVisible].sort().join('|')!==[...visible].sort().join('|'))nextSync=0;visible=nextVisible;
   if(first){console.log('First sync accepted: '+sessions.length+' role sessions.');first=false}
   for(const c of commands||[]){
+   if(c?.kind===USAGE_REFRESH){
+    if(c.projectKey!==key||typeof c.id!=='string'||!UUID_V4.test(c.id)||!(c.expiresAt>work.now+Date.now()-receivedAt))continue;
+    let receipt=recent.get(c.id);
+    if(!receipt){
+     receipt={status:'uncertain',detail:'브리지 시작 전 요청입니다. 새로고침을 다시 요청해 주세요.',at:Date.now()};
+     if(Number.isFinite(c.createdAt)&&c.createdAt>=commandEpoch){
+      try{
+       const agy=await refreshAgyUsage({agyPath:config.agyPath,cacheDir:config.usageDir||defaultCacheDir()});
+       usage=mergeUsage(usage,{agy});
+       receipt={needsSync:true};
+      }catch{
+       receipt={status:'failed',detail:'안티 사용량을 조회하거나 저장하지 못했습니다.',at:Date.now()};
+      }
+     }
+     recent.set(c.id,receipt);
+    }
+    if(receipt.needsSync){
+     await syncPending;
+     await syncScreens();
+     receipt={status:'accepted',at:Date.now()};
+     recent.set(c.id,receipt);
+    }
+    await call('/api/agent/ack',{id:c.id,...receipt});
+    continue;
+   }
    if(SESSION_KINDS.has(c?.kind)){
     if(c.projectKey!==key||typeof c.id!=='string'||!UUID_V4.test(c.id)||!(c.expiresAt>work.now+Date.now()-receivedAt))continue;
     if(!recent.get(c.id)){

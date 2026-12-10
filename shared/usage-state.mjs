@@ -1,3 +1,4 @@
+export const USAGE_REFRESH='usage-refresh';
 export const USAGE_PROVIDERS=['codex','claude','agy'];
 
 // A partial observation or failed refresh must not erase the last known window.

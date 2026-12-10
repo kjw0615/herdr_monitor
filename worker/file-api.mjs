@@ -1,7 +1,7 @@
+import {MAX_FILE_BYTES,MAX_FILE_LIST,cleanFileMetadata,filePayload,fileReference,fileScope,sameFile,validName,wellFormed} from '../shared/request-files.mjs';
 // 확인요청 .md 파일 API 큐. 명령/캡처 큐(pending/, commands/)와 완전히 별도로 files/ 아래에만 보관한다.
 const FILE_UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const FILE_HEADERS={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY'};
-const FILE_MAX_BYTES=262144;
 const FILE_TTL=60000;          // 요청 유효시간. bridge는 이 시간이 지나면 저장하지 않는다.
 const FILE_GRACE=20000;        // 늦게 도착하는 ACK를 기다리는 여유. UI에는 만료 표시를 이 뒤에 한다.
 const FILE_KEEP=86400000;
@@ -9,10 +9,8 @@ const fileJson=(v,s=200)=>Response.json(v,{status:s,headers:FILE_HEADERS});
 const fileRead=async(b,k)=>{const o=await b.get(k);return o?o.json():null};
 const filePut=(b,k,v)=>b.put(k,JSON.stringify(v),{httpMetadata:{contentType:'application/json'}});
 const fileBytes=s=>new TextEncoder().encode(s).length;
-const fileWellFormed=s=>!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
 const fileHex=async s=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))].map(x=>x.toString(16).padStart(2,'0')).join('');
-// 최종 판단은 PC bridge가 한다. 여기서는 명백히 잘못된 이름만 먼저 거절한다.
-export function fileNameOk(n){return typeof n==='string'&&n.length>=4&&n.length<=120&&fileWellFormed(n)&&!/[\\/:*?"<>|\u0000-\u001f\u007f]/.test(n)&&!n.includes('..')&&/\.md$/i.test(n)}
+export {validName as fileNameOk};
 
 async function fileExpire(bucket,r){
  // ACK가 오지 않은 요청만 만료 처리한다. 이미 결과가 있으면 그대로 둔다.
@@ -43,20 +41,24 @@ export async function userFiles(req,url,bucket){
  let b;try{b=JSON.parse(text)}catch{return fileJson({error:'bad_request',code:'bad_request'},400)}
  if(!b||typeof b!=='object'||!FILE_UUID.test(b.id||'')||!['list','read','write'].includes(b.operation))return fileJson({error:'요청 형식을 확인해 주세요.',code:'bad_request'},400);
  const op=b.operation,name=op==='list'?null:b.name,content=op==='write'?b.content:null,baseVersion=op==='write'?b.baseVersion:null;
- if(op!=='list'&&!fileNameOk(name))return fileJson({error:'허용되지 않는 파일 이름입니다.',code:'bad_name'},400);
+ const scope=fileScope(b),structured=b.area!==undefined||b.category!=null;
+ if(!scope||(op!=='list'&&!fileReference(b)))return fileJson({error:'허용되지 않는 문서 경로입니다.',code:'bad_name'},400);
+ if(op==='write'&&scope.area!=='check')return fileJson({error:'기획과 처리결과 문서는 읽기 전용입니다.',code:'read_only'},403);
+ const payload={operation:op,...(structured?scope:{}),name,content,baseVersion};
  if(op==='write'){
-  if(typeof content!=='string'||!fileWellFormed(content)||content.includes('\u0000'))return fileJson({error:'저장할 내용이 올바르지 않습니다.',code:'bad_content'},400);
-  if(fileBytes(content)>FILE_MAX_BYTES)return fileJson({error:'내용이 256KB를 넘습니다.',code:'too_large'},413);
+  if(typeof content!=='string'||!wellFormed(content)||content.includes('\u0000'))return fileJson({error:'저장할 내용이 올바르지 않습니다.',code:'bad_content'},400);
+  if(fileBytes(content)>MAX_FILE_BYTES)return fileJson({error:'내용이 256KB를 넘습니다.',code:'too_large'},413);
   if(!/^[a-f0-9]{64}$/.test(baseVersion||''))return fileJson({error:'기준 버전이 필요합니다.',code:'bad_version'},400);
  }
- const hash=await fileHex(JSON.stringify([op,name,content,baseVersion])),previous=await fileRead(bucket,'files/req/'+b.id);
+ const hash=await fileHex(filePayload(payload)),previous=await fileRead(bucket,'files/req/'+b.id);
  if(previous){if(previous.hash!==hash)return fileJson({error:'ID 충돌',code:'id_conflict'},409);return fileJson({id:b.id,status:'queued',duplicate:true})}
  const snapshot=await fileRead(bucket,'snapshot'),projectKey=snapshot?.project?.key;
  if(!snapshot||Date.now()-snapshot.updatedAt>30000)return fileJson({error:'PC 연결을 확인해 주세요.',code:'bridge_offline'},409);
+ if(b.projectKey!==undefined&&b.projectKey!==projectKey)return fileJson({error:'프로젝트 연결이 변경되었습니다.',code:'project_mismatch'},409);
  if(!projectKey||projectKey==='legacy')return fileJson({error:'프로젝트가 연결되지 않았습니다.',code:'project_unbound'},409);
  if(await fileCleanup(bucket)>=300)return fileJson({error:'파일 요청 기록 한도에 도달했습니다.',code:'busy'},429);
  const pending=await bucket.list({prefix:'files/pending/',limit:100});if(pending.objects.length>=20)return fileJson({error:'처리 중인 요청이 많습니다.',code:'busy'},429);
- const now=Date.now(),r={id:b.id,operation:op,name,content,baseVersion,hash,projectKey,createdAt:now,expiresAt:now+FILE_TTL};
+ const now=Date.now(),r={id:b.id,...payload,hash,projectKey,createdAt:now,expiresAt:now+FILE_TTL};
  await filePut(bucket,'files/req/'+b.id,r);await filePut(bucket,'files/pending/'+b.id,r);
  return fileJson({id:b.id,status:'queued'},201);
 }
@@ -77,14 +79,20 @@ export async function agentFileResult(p,b,bucket){
  if(!FILE_UUID.test(b.id||'')||!['done','failed'].includes(b.status))return fileJson({error:'bad_request'},400);
  const r=await fileRead(bucket,'files/req/'+b.id);if(!r)return fileJson({error:'missing'},404);
  if(!b.projectKey||b.projectKey!==r.projectKey)return fileJson({error:'project_mismatch'},409);
+ if((r.area!==undefined||b.payloadHash!==undefined)&&b.payloadHash!==r.hash)return fileJson({error:'payload_mismatch'},409);
  const existing=await fileRead(bucket,'files/result/'+b.id);
  // 시간 초과로 먼저 만료 표시된 요청이라도 PC가 실제로 처리한 결과가 오면 그 사실로 바로잡는다.
  if(existing&&existing.code!=='expired')return fileJson({ok:true,duplicate:true});
  let out;
  if(b.status==='done'){
-  const res=b.result,okName=n=>typeof n==='string'&&n.length<=120,okContent=c=>typeof c==='string'&&fileBytes(c)<=FILE_MAX_BYTES+3,okVersion=v=>/^[a-f0-9]{64}$/.test(v||'');
-  if(r.operation==='list'&&Array.isArray(res?.files)&&res.files.length<=200&&res.files.every(f=>okName(f?.name)))out={id:r.id,status:'done',result:{files:res.files.map(f=>({name:f.name}))}};
-  else if(r.operation!=='list'&&okName(res?.name)&&res.name===r.name&&okContent(res?.content)&&okVersion(res?.version))out={id:r.id,status:'done',result:{name:res.name,content:res.content,version:res.version}};
+  const res=b.result,okContent=c=>typeof c==='string'&&fileBytes(c)<=MAX_FILE_BYTES+3,okVersion=v=>/^[a-f0-9]{64}$/.test(v||'');
+  if(r.operation==='list'&&Array.isArray(res?.files)&&res.files.length<=MAX_FILE_LIST){
+   if(r.area===undefined&&res.files.every(f=>validName(f?.name)))
+    out={id:r.id,status:'done',result:{files:res.files.map(f=>({name:f.name}))}};
+   else if(r.area!==undefined&&res.files.every(f=>f?.area===r.area&&(!r.category||r.category===f.category)&&fileReference(f)))
+    out={id:r.id,status:'done',result:{files:cleanFileMetadata(res.files)}};
+  }else if(r.operation!=='list'&&(r.area===undefined||res?.area===r.area)&&sameFile(r,res)&&okContent(res?.content)&&okVersion(res?.version))
+   out={id:r.id,status:'done',result:{...fileReference(r),content:res.content,version:res.version}};
  }else out={id:r.id,status:'failed',code:String(b.code||'failed').replace(/[^a-z_]/g,'').slice(0,40)||'failed',error:String(b.error||'파일 요청을 처리하지 못했습니다.').slice(0,300)};
  if(!out)out={id:r.id,status:'failed',code:'invalid_result',error:'PC 응답 형식이 올바르지 않습니다.'};
  await filePut(bucket,'files/result/'+r.id,{...out,at:Date.now()});

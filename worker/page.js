@@ -418,7 +418,17 @@ $('addSession').onclick=openAdd;$('addCancel').onclick=closeAdd;$('addForm').ons
 $('addDialog').addEventListener('cancel',e=>{if(addBusy)e.preventDefault()});
 document.querySelectorAll('input[name=addAccess]').forEach(i=>i.onchange=()=>{$('addWarn').hidden=document.querySelector('input[name=addAccess]:checked').value!=='full'});
 setInterval(addSessionEnabled,2000);addSessionEnabled();
-$("reconnect").onclick=async()=>{const b=$("reconnect");if(b.disabled)return;b.disabled=true;b.textContent="갱신 중…";try{syncView(true).catch(()=>{});for(let i=0;i<20&&polling;i++)await new Promise(r=>setTimeout(r,150));await refresh()}catch{}b.textContent="갱신됨";setTimeout(()=>{b.textContent="↻";b.disabled=false},1200)};
+// ↻: 로그인한 상태면 PC 브릿지에 즉시 동기화를 요청하고, 접수(accepted)되면 화면을 다시 읽는다.
+async function requestSync(){const projectKey=data?.snapshot?.project?.key;if(data?.auth!==true||!projectKey)return true;
+ try{const id=crypto.randomUUID();await api('/api/sync/refresh',{id,projectKey},8000);
+  const until=Date.now()+15000;
+  while(Date.now()<until){await new Promise(done=>setTimeout(done,1000));let v;try{const r=await fetch('/api/sync/refresh?id='+id,{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)continue;v=await r.json()}catch{continue}
+   if(v.status==='accepted')return true;if(v.status==='failed'||v.status==='uncertain')return false}
+ }catch{}
+ return false}
+$("reconnect").onclick=async()=>{const b=$("reconnect");if(b.disabled)return;b.disabled=true;b.textContent="갱신 중…";let synced=false;
+ try{synced=await requestSync();syncView(true).catch(()=>{});for(let i=0;i<20&&polling;i++)await new Promise(r=>setTimeout(r,150));await refresh()}catch{}
+ b.textContent=synced&&!failedFetch?"갱신됨":"미응답";setTimeout(()=>{b.textContent="↻";b.disabled=false},1200)};
 var attach=chatAttach();var desk=windowDesk();
 render();refresh().then(()=>queueView());setInterval(()=>{syncView(true).catch(()=>{});refresh()},10000);setInterval(()=>{if(Date.now()<quickRefreshUntil&&!document.hidden)refreshTarget()},500);document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(polling)refreshAgain=true;else refresh()}queueView()});
 ${CHAT_SCRIPT}

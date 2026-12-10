@@ -40,7 +40,7 @@ $('theme').onchange=()=>{applyTheme($('theme').value);try{localStorage.setItem('
 themeMedia?.addEventListener?.('change',()=>{if(themeMode==='system')applyTheme('system')});
 
 let stateETag='',stateKey='',viewSig='',viewAt=0,viewQueued=false;const viewerId=crypto.randomUUID(),inView=new Set();
-let data=null,selected='',visibleIds=new Set(),mode='individual',pending=null,review=null,busy=false,polling=false,failedFetch=false,quickRefreshUntil=0,trackingCommand='',trackingSession='',screenPolling=false,trackingCapture='',serverOffset=0;
+let data=null,selected='',visibleIds=new Set(),mode='individual',pending=null,review=null,busy=false,polling=false,failedFetch=false,failCount=0,shownOnline=false,errorNotice='',refreshAgain=false,quickRefreshUntil=0,trackingCommand='',trackingSession='',screenPolling=false,trackingCapture='',serverOffset=0;
 const statusName={queued:'PC 전달 대기',delivered:'입력 전달됨 · 이전 방식',submitted:'입력 제출 확인',accepted:'실행/접수 확인',failed:'전달 실패',uncertain:'실행 여부 확인 필요',expired:'대기 만료'};
 function sessions(){return(data?.snapshot?.sessions||[]).filter(s=>s.state==='live').map(s=>({...s,id:s.id||s.address,label:s.label||data.roles?.[s.role]||s.name||s.role,name:s.name||s.role}))}
 function online(){return !failedFetch&&!!data?.snapshot&&Date.now()+serverOffset-data.snapshot.updatedAt<30000}
@@ -326,7 +326,7 @@ function render(){
  window.syncRequestFiles?.(data?.snapshot);
  const cs=orderedSessions(),ss=editing?orderedSessions(draft):cs;if(!cs.some(s=>s.id===selected)){selected=cs[0]?.id||'';loadDraft()}
  $('projectName').textContent=data?.snapshot?.project?.name||'연결 대기';$('projectTrail').textContent='WORKSPACE / '+(data?.snapshot?.project?.name||'연결 대기');
- $('connection').textContent=online()?'● PC 연결됨':'● PC 연결 대기';$('connection').className='pill '+(online()?'live':'offline');$('count').textContent=ss.length+'개';$('updated').textContent=data?.snapshot?'마지막 수신 '+new Date(data.snapshot.updatedAt).toLocaleTimeString('ko-KR'):'수신 대기';
+ shownOnline=online();$('connection').textContent=online()?'● PC 연결됨':'● PC 연결 대기';$('connection').className='pill '+(online()?'live':'offline');$('count').textContent=ss.length+'개';$('updated').textContent=data?.snapshot?'마지막 수신 '+new Date(data.snapshot.updatedAt).toLocaleTimeString('ko-KR'):'수신 대기';
  const cards=$('cards'),cardSignature=JSON.stringify(ss.map((s,i)=>[i,ss.length,editing,orderDialogOpen(),s.createdMs||0,s.id,s.label,indicator(s).kind,mode,mode==='individual'?s.id===selected:mode==='all'||visibleIds.has(s.id)]));
  if(cards._signature!==cardSignature){cards._signature=cardSignature;const keepFocus=captureCardFocus();cards.replaceChildren();for(const [si,s] of ss.entries()){const state=indicator(s),b=el('button','','card'+((mode==='individual'?s.id===selected:mode==='selection'&&visibleIds.has(s.id))?' selected':''));b.dataset.sessionId=s.id;b.setAttribute('aria-pressed',String(mode==='individual'?s.id===selected:mode==='all'||visibleIds.has(s.id)));b.setAttribute('aria-label',s.label+' · '+state.label);let name=el('div','','role'),dot=el('span','','dot status-'+state.kind);dot.title=state.label;dot.setAttribute('aria-label',state.label);name.append(dot,el('span',s.label));b.append(name,el('div',state.label,'small'));b.onclick=()=>toggleView(s.id);cards.append(cardWrap(s,si,ss,b))}restoreCardFocus(keepFocus)}
  $('loginLink').hidden=data?.auth!==false;for(const l of document.querySelectorAll('[data-page="requests"]'))l.hidden=data?.auth===false;
@@ -338,23 +338,28 @@ function render(){
  for(const p of existing.values()){viewObserver?.unobserve(p);inView.delete(p.dataset.sessionId);p.remove()};reorderPanels(grid,shown);updateOrderUi(cs);updateLogButtons();observePanels();usageDOM($('usage'));usageDOM($('mobileUsage'));
  enable();
 }
-async function api(path,b){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});const v=await r.json();if(!r.ok)throw Error(v.error||'요청 실패');return v}
+async function api(path,b,timeout){const r=await fetch(path,{...(timeout?{signal:AbortSignal.timeout(timeout)}:{}),method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});const v=await r.json();if(!r.ok)throw Error(v.error||'요청 실패');return v}
 function mergeNewerScreens(next){for(const s of next?.snapshot?.sessions||[]){const old=data?.snapshot?.sessions?.find(v=>v.id===s.id&&v.createdMs===s.createdMs);if(s.state==='live'&&old&&(typeof s.text!=='string'||(old.screenUpdatedAt||0)>(s.screenUpdatedAt||0)))Object.assign(s,{text:old.text,transcript:old.transcript,screenUpdatedAt:old.screenUpdatedAt})}return next}
 function visibleSessions(){if(document.hidden||location.pathname==='/requests'||$('monitorPage').hidden)return[];return sessions().filter(s=>(mode==='individual'?s.id===selected:mode==='all'||visibleIds.has(s.id))&&(!viewObserver||inView.has(s.id)))}
 async function syncView(force=false){if(!data?.snapshot?.project?.key)return;const shown=visibleSessions().map(s=>({id:s.id,createdMs:s.createdMs})),sig=JSON.stringify([data.snapshot.project.key,shown]);if(!force&&sig===viewSig&&Date.now()-viewAt<10000)return;
- await api('/api/view',{viewerId,projectKey:data.snapshot.project.key,sessions:shown});viewSig=sig;viewAt=Date.now()}
-function queueView(){if(viewQueued||!data)return;viewQueued=true;setTimeout(async()=>{viewQueued=false;try{await syncView();if(!polling)await refresh()}catch(e){$('notice').textContent=e.message}},0)}
+ await api('/api/view',{viewerId,projectKey:data.snapshot.project.key,sessions:shown},4000);viewSig=sig;viewAt=Date.now()}
+function queueView(){if(viewQueued||!data)return;viewQueued=true;setTimeout(async()=>{viewQueued=false;syncView().catch(()=>{});if(!polling)await refresh()},0)}
 const viewObserver=typeof window.IntersectionObserver==='function'?new window.IntersectionObserver(entries=>{let changed=false;for(const e of entries){const id=e.target.dataset.sessionId,was=inView.has(id);if(e.isIntersecting)inView.add(id);else inView.delete(id);if(was!==inView.has(id))changed=true}if(changed)queueView()}):null;
 function observePanels(){for(const p of $('terminalGrid').children)if(viewObserver&&!p._observed){p._observed=true;viewObserver.observe(p)}}
 async function refreshTarget(){if(screenPolling||!trackingSession||!data?.snapshot||!visibleSessions().some(s=>s.id===trackingSession))return;screenPolling=true;const id=trackingSession,commandId=trackingCommand;try{const r=await fetch('/api/screen?sessionId='+encodeURIComponent(id)+'&commandId='+encodeURIComponent(commandId)+'&captureId='+encodeURIComponent(trackingCapture),{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('화면을 가져오지 못했습니다. 다시 확인 중입니다.');const v=await r.json();if(v.now)serverOffset=v.now-Date.now();const s=data.snapshot.sessions.find(s=>s.id===id&&s.createdMs===v.session?.createdMs);if(s&&(v.session.screenUpdatedAt||0)>=(s.screenUpdatedAt||0)){Object.assign(s,{text:v.session.text,transcript:v.session.transcript,status:v.session.status,completionId:v.session.completionId,screenUpdatedAt:v.session.screenUpdatedAt});acceptCapture(s);data.snapshot.updatedAt=Math.max(data.snapshot.updatedAt,v.updatedAt||0);render()}if(commandId===trackingCommand&&v.ack)$('notice').textContent=statusName[v.ack.status]||v.ack.status;if(trackingCapture&&v.receipt?.captureId===trackingCapture){$('notice').textContent='화면을 갱신했습니다.';trackingCapture=''}if(v.session?.status==='working')quickRefreshUntil=Date.now()+60000}catch(e){if(commandId===trackingCommand)$('notice').textContent=e.message}finally{screenPolling=false}}
+function recover(){failCount=0;failedFetch=false;if(errorNotice&&$('notice').textContent===errorNotice)$('notice').textContent='';errorNotice=''}
 async function refresh(){if(polling)return;polling=true;try{
  const visible=visibleSessions().map(s=>s.id+':'+s.createdMs).sort().join(','),key='/api/state'+(visible?'?visible='+encodeURIComponent(visible):'');
  const r=await fetch(key,{cache:'no-store',headers:stateKey===key&&stateETag?{'If-None-Match':stateETag}:{},signal:AbortSignal.timeout(8000)});
  const now=Number(r.headers?.get('X-Server-Now')),heartbeat=Number(r.headers?.get('X-Snapshot-At'));if(now)serverOffset=now-Date.now();
- if(r.status===304){if(data?.snapshot&&heartbeat)data.snapshot.updatedAt=heartbeat;failedFetch=false;enable();$('connection').textContent=online()?'● PC 연결됨':'● PC 연결 대기';$('connection').className='pill '+(online()?'live':'offline');return}
+ if(r.status===304){if(data?.snapshot&&heartbeat)data.snapshot.updatedAt=heartbeat;const recovered=failedFetch;recover();if(recovered||online()!==shownOnline)render();else enable();return}
  if(!r.ok)throw Error(r.status===401?'로그인이 필요합니다. 페이지를 다시 열어 주세요.':'상태를 불러오지 못했습니다.');
- stateETag=r.headers?.get('ETag')||'';stateKey=key;data=mergeNewerScreens(await r.json());ingestCaptures();if(data.now)serverOffset=data.now-Date.now();failedFetch=false;orderReconcile();render();
- }catch(e){failedFetch=true;orderMiss.clear();$('notice').textContent=e.message;render();$('connection').textContent='● 연결 끊김'}finally{polling=false}
+ stateETag=r.headers?.get('ETag')||'';stateKey=key;data=mergeNewerScreens(await r.json());ingestCaptures();if(data.now)serverOffset=data.now-Date.now();recover();orderReconcile();render();
+ }catch(e){
+ // 일시 오류 한 번은 화면을 그대로 두고 곧바로 다시 시도한다. 연속 2회 실패해야 끊김으로 표시한다.
+ if(++failCount<2){setTimeout(refresh,2000);return}
+ failedFetch=true;orderMiss.clear();render();errorNotice=e.message;$('notice').textContent=errorNotice;$('connection').textContent='● 연결 끊김';$('connection').className='pill offline'
+ }finally{polling=false;if(refreshAgain){refreshAgain=false;setTimeout(refresh,0)}}
 }
 $('target').onchange=()=>pick($('target').value);$('orderReset').onclick=resetOrder;$('orderEdit').onclick=startEdit;$('orderSave').onclick=saveEdit;$('orderCancel').onclick=cancelEdit;$('allView').onclick=()=>viewMode('all');$('singleView').onclick=()=>viewMode('selection');$('individualView').onclick=()=>viewMode('individual');
 $('prompt').oninput=()=>{pending=null;try{localStorage.setItem(draftKey(),$('prompt').value);$('saved').textContent='이 기기에 초안 저장됨'}catch{$('saved').textContent='초안 저장 불가'}countChars();enable()};
@@ -401,8 +406,8 @@ $('addSession').onclick=openAdd;$('addCancel').onclick=closeAdd;$('addForm').ons
 $('addDialog').addEventListener('cancel',e=>{if(addBusy)e.preventDefault()});
 document.querySelectorAll('input[name=addAccess]').forEach(i=>i.onchange=()=>{$('addWarn').hidden=document.querySelector('input[name=addAccess]:checked').value!=='full'});
 setInterval(addSessionEnabled,2000);addSessionEnabled();
-$("reconnect").onclick=async()=>{const b=$("reconnect");if(b.disabled)return;b.disabled=true;b.textContent="갱신 중…";try{try{await syncView(true)}catch{}for(let i=0;i<20&&polling;i++)await new Promise(r=>setTimeout(r,150));await refresh()}catch{}b.textContent="갱신됨";setTimeout(()=>{b.textContent="↻";b.disabled=false},1200)};
-render();refresh().then(()=>queueView());setInterval(async()=>{try{await syncView(true)}catch{}await refresh()},10000);setInterval(()=>{if(Date.now()<quickRefreshUntil&&!document.hidden)refreshTarget()},500);document.addEventListener('visibilitychange',()=>{queueView()});
+$("reconnect").onclick=async()=>{const b=$("reconnect");if(b.disabled)return;b.disabled=true;b.textContent="갱신 중…";try{syncView(true).catch(()=>{});for(let i=0;i<20&&polling;i++)await new Promise(r=>setTimeout(r,150));await refresh()}catch{}b.textContent="갱신됨";setTimeout(()=>{b.textContent="↻";b.disabled=false},1200)};
+render();refresh().then(()=>queueView());setInterval(()=>{syncView(true).catch(()=>{});refresh()},10000);setInterval(()=>{if(Date.now()<quickRefreshUntil&&!document.hidden)refreshTarget()},500);document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(polling)refreshAgain=true;else refresh()}queueView()});
 ${CHAT_SCRIPT}
 ${BANNER_SCRIPT}
 ${REQUEST_SCRIPT}

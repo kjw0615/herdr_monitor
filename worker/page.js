@@ -320,6 +320,7 @@ function updateOrderUi(cs){const dlg=orderDialogOpen(),can=orderCanEdit(cs);
  if(orderFocusLost){orderFocusLost=false;if(!dlg){if(editing)focusEl($('orderCancel'));else afterEditFocus()}}
  orderWanted=null}
 function render(){
+ window.syncRequestFiles?.(data?.snapshot);
  const cs=orderedSessions(),ss=editing?orderedSessions(draft):cs;if(!cs.some(s=>s.id===selected)){selected=cs[0]?.id||'';loadDraft()}
  $('projectName').textContent=data?.snapshot?.project?.name||'연결 대기';$('projectTrail').textContent='WORKSPACE / '+(data?.snapshot?.project?.name||'연결 대기');
  $('connection').textContent=online()?'● PC 연결됨':'● PC 연결 대기';$('connection').className='pill '+(online()?'live':'offline');$('count').textContent=ss.length+'개';$('updated').textContent=data?.snapshot?'마지막 수신 '+new Date(data.snapshot.updatedAt).toLocaleTimeString('ko-KR'):'수신 대기';

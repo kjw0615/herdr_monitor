@@ -1,3 +1,4 @@
+import {downloadImage,uploadImage,uploadsReady,validAttachments} from './uploads.mjs';
 import {dashboardEvents} from '../shared/dashboard-events.mjs';
 import {cleanFileMetadata} from '../shared/request-files.mjs';
 import {LOCAL_TERMINAL,SESSION_ACTIONS,SESSION_CREATE,SESSION_KINDS,SESSION_MODELS,UUID_V4 as UUID,terminalOptions,sessionOptions} from '../shared/session-create.mjs';
@@ -40,7 +41,7 @@ const commandReceipts=new WeakMap();
 function receipts(bucket){let m=commandReceipts.get(bucket);if(!m){m=new Map();commandReceipts.set(bucket,m)}for(const[k,v]of m)if(v.until<Date.now())m.delete(k);return m}
 function remember(bucket,id,value){const m=receipts(bucket);m.delete(id);m.set(id,{...value,until:Date.now()+600000});while(m.size>512)m.delete(m.keys().next().value)}
 async function digest(value){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));return [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('')}
-const commandHash=c=>digest(JSON.stringify([c.sessionId||c.role,String(c.text).trim(),...(c.expectedCreatedMs===undefined?[]:[c.expectedCreatedMs])]));
+const commandHash=c=>digest(JSON.stringify([c.sessionId||c.role,String(c.text).trim(),...(c.expectedCreatedMs===undefined?[]:[c.expectedCreatedMs]),...(c.attachmentIds?.length?[c.attachmentIds]:[])]));
 async function queueAction(bucket,b,snapshot,kind){
  const options=kind===USAGE_REFRESH?{}:kind===SESSION_CREATE?sessionOptions(b):terminalOptions(b);
  if(typeof b?.id!=='string'||!UUID.test(b.id)||!options)return json({error:'요청 옵션을 확인해 주세요.'},400);
@@ -80,6 +81,8 @@ async function requestScreen(bucket,b){const snapshot=await read(bucket,'snapsho
 function cleanUsage(u){const out={};for(const name of USAGE_PROVIDERS){let v=u?.[name];out[name]={source:String(v?.source||'').slice(0,120),observedAt:Number(v?.observedAt)||0,error:String(v?.error||'').slice(0,200),windows:(Array.isArray(v?.windows)?v.windows:[]).filter(w=>typeof w.remainingPercent==='number'&&Number.isFinite(w.remainingPercent)).slice(0,8).map(w=>({label:String(w.label).slice(0,80),group:name==='agy'?String(w.group||'').slice(0,80):'',remainingPercent:Math.min(100,Math.max(0,w.remainingPercent)),resetsAt:Number(w.resetsAt)||0,observedAt:Number(w.observedAt)||Number(v?.observedAt)||0}))}}return out}
 export default {async fetch(req,env){try{
  const base=env.base||'',url=new URL(req.url);if(base&&url.pathname.startsWith(base))url.pathname=url.pathname.slice(base.length)||'/';const p=url.pathname,bucket=env.BUCKET;
+ const uploadMatch=/^\/api\/uploads\/([^/]+)$/.exec(p);
+ if(uploadMatch)return downloadImage(req,url,bucket,env.BRIDGE_KEY,uploadMatch[1]);
  if(p.startsWith('/api/agent/')){
   if(!env.BRIDGE_KEY||req.headers.get('X-Bridge-Key')!==env.BRIDGE_KEY)return json({error:'unauthorized'},401);
   if(req.method!=='POST')return json({error:'method'},405);
@@ -120,6 +123,7 @@ export default {async fetch(req,env){try{
  // Work delivery and file routes require the authenticated project session.
  if(!authed&&!PUBLIC.has(p))return p.startsWith('/api/')?json({error:'signin_required'},401):Response.redirect(url.origin+base+'/login?returnTo='+encodeURIComponent(base+p),302);
  if((p==='/'||p==='/requests')&&req.method==='GET')return new Response(pageHtml(base),{headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});
+ if(p==='/api/uploads')return uploadImage(req,url,bucket);
  {const r=await userFiles(req,url,bucket);if(r)return r}
  if(p==='/api/screen'&&req.method==='GET'){const snapshot=await read(bucket,'snapshot'),s=snapshot?.sessions.find(s=>s.id===url.searchParams.get('sessionId'));if(!s)return json({error:'unknown_target'},404);const commandId=url.searchParams.get('commandId'),[session,ack]=await Promise.all([currentScreen(bucket,s,snapshot.project?.key),UUID.test(commandId||'')?receipts(bucket).get(commandId)?.ack||null:null]);return json({session,updatedAt:snapshot.updatedAt,ack,receipt:await captureReceipt(bucket,url.searchParams.get('captureId'),s),now:Date.now()})}
  if(p==='/api/sessions/models'&&req.method==='GET')return json({models:SESSION_MODELS});
@@ -147,11 +151,12 @@ export default {async fetch(req,env){try{
    if(!viewers[b.viewerId]&&Object.keys(viewers).length>=20)return json({error:'view_limit'},429);
    viewers[b.viewerId]={projectKey:b.projectKey,until:Date.now()+30000,sessions:b.sessions.slice(0,60).filter(s=>s&&alive.has(fingerprint(s))).map(s=>({id:s.id,createdMs:s.createdMs}))};await put(bucket,'viewers',viewers);return json({ok:true});
   }
+  if(p==='/api/commands'&&!validAttachments(b.attachmentIds))return json({error:'invalid_attachments'},400);
   if(p==='/api/commands'&&UUID.test(b.id)){
    const previous=await read(bucket,'pending/'+b.id),receipt=receipts(bucket).get(b.id),hash=await commandHash(b);
    if(previous||receipt){if((receipt?.hash||previous.requestHash||await commandHash(previous))!==hash)return json({error:'ID 충돌'},409);return json({id:b.id,duplicate:true})}
   }
-  if(p==='/api/commands'&&(!UUID.test(b.id)||typeof b.text!=='string'||!b.text.trim()||b.text.length>8000))return json({error:'입력 내용을 확인해 주세요.'},400);
+  if(p==='/api/commands'&&(!UUID.test(b.id)||typeof b.text!=='string'||(!b.text.trim()&&!b.attachmentIds?.length)||b.text.length>8000))return json({error:'입력 내용을 확인해 주세요.'},400);
   if(p==='/api/commands'&&!b.sessionId&&!ROLES[b.role])return json({error:'unknown_target'},400);
   const s=snapshot?.sessions.find(s=>b.sessionId?s.id===b.sessionId:s.role===b.role);
   if(!snapshot||Date.now()-snapshot.updatedAt>30000||!s||s.state!=='live')return json({error:'PC 연결과 대상 세션을 확인해 주세요.'},409);
@@ -159,7 +164,9 @@ export default {async fetch(req,env){try{
   if(!['codex','claude','antigravity'].includes(s.agent))return json({error:'작업을 전달할 수 없는 세션입니다.'},403);
   if(b.expectedCreatedMs!==undefined&&b.expectedCreatedMs!==s.createdMs)return json({error:'대상 세션이 변경되었습니다.'},409);
   const list=await bucket.list({prefix:'pending/',limit:1000});if(list.objects.length>=100)return json({error:'대기 요청 한도에 도달했습니다.'},429);
-  const c={requestHash:await commandHash(b),expectedCreatedMs:b.expectedCreatedMs,id:b.id,role:s.role,sessionId:s.id,sessionName:s.name,sessionCreatedMs:s.createdMs,projectKey:snapshot.project?.key||'legacy',label:s.label,text:b.text.trim(),createdAt:Date.now(),expiresAt:Date.now()+600000};await put(bucket,'pending/'+b.id,c);remember(bucket,b.id,{hash:c.requestHash});return json({id:b.id},201);
+  if(b.attachmentIds?.length&&(!/^t[0-9a-z]+$/.test(s.id)||!await uploadsReady(bucket,b.attachmentIds,snapshot.project?.key)))
+   return json({error:'attachment_unavailable'},409);
+  const c={...(b.attachmentIds?.length?{attachmentIds:b.attachmentIds}:{}),requestHash:await commandHash(b),expectedCreatedMs:b.expectedCreatedMs,id:b.id,role:s.role,sessionId:s.id,sessionName:s.name,sessionCreatedMs:s.createdMs,projectKey:snapshot.project?.key||'legacy',label:s.label,text:b.text.trim()||'첨부 이미지를 확인해 주세요.',createdAt:Date.now(),expiresAt:Date.now()+600000};await put(bucket,'pending/'+b.id,c);remember(bucket,b.id,{hash:c.requestHash});return json({id:b.id},201);
  }
  return json({error:'not_found'},404);
  }catch{return json({error:'요청 처리 실패. 잠시 후 다시 시도해 주세요.'},500)}}};

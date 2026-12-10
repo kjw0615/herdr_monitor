@@ -1,3 +1,5 @@
+import {prepareChatImages} from './chat-images.mjs';
+import {IMAGE_LIMIT} from '../shared/chat-image.mjs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {readFile,writeFile,mkdir,rename,open,unlink} from 'node:fs/promises';
@@ -57,6 +59,14 @@ export async function runBridge(config){
  }
  const save=async()=>{const tmp=journalPath+'.tmp';await writeFile(tmp,JSON.stringify(fileJournal));await rename(tmp,journalPath)};
  const call=async(route,data)=>{const r=await fetch(new URL(route,origin.origin),{method:'POST',headers:{'Content-Type':'application/json','X-Bridge-Key':config.bridgeKey},body:JSON.stringify({...data,project}),redirect:'error',signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('Service HTTP '+r.status);return r.json()};
+ const uploadSlug=slug.trim().replace(/[^a-zA-Z0-9_-]+/g,'-').replace(/^[-_]+|[-_]+$/g,'').slice(0,60)||'default';
+ const download=async(id,commandId)=>{
+  const url=new URL('/'+uploadSlug+'/api/uploads/'+encodeURIComponent(id),origin.origin);
+  url.searchParams.set('commandId',commandId);
+  const response=await fetch(url,{headers:{'X-Bridge-Key':config.bridgeKey},redirect:'error',signal:AbortSignal.timeout(20000)});
+  if(!response.ok||Number(response.headers.get('Content-Length'))>IMAGE_LIMIT)throw Error('Unavailable attachment');
+  return {bytes:new Uint8Array(await response.arrayBuffer()),mime:response.headers.get('Content-Type')};
+ };
  const hcCall=async args=>(await exec(hc,args,{cwd:workspace,windowsHide:true,timeout:20000,maxBuffer:3*1024*1024})).stdout;
  const configuredApp=config.herdrApp||process.env.HERDR_APP_EXE;
  const appOptions={cwd:workspace,windowsHide:true,timeout:20000,maxBuffer:1024*1024};
@@ -153,10 +163,15 @@ export async function runBridge(config){
       recent.set(c.id,{status:'failed',detail:'대상 세션이 변경되었습니다.',at:Date.now()});
      }else{
       recent.set(c.id,{status:'uncertain',detail:'전달 도중 중단 가능성. 자동 재전송하지 않습니다.',at:Date.now()});
+      let command;
+      try{command=await prepareChatImages({workspace,command:c,download})}
+      catch{recent.set(c.id,{status:'failed',detail:'첨부 이미지를 준비하지 못해 메시지를 보내지 않았습니다.',at:Date.now()})}
+      if(command){
       following.set(t.id,{target:t,until:Date.now()+60000});
       store.addRequest(tkey(t),{commandId:c.id,text:redact(c.text),prompt:t.agent==='claude'?'message.md 확인':c.text,via:t.agent==='claude'?'message.md 경유':''});
-      try{recent.set(c.id,{...await deliver({command:c,target:t,hcCall,workspace,onScreen:async screen=>{await publishScreen(t,{...screen,captureId:c.id});refreshed.add(t.id)}}),at:Date.now()})}catch{recent.set(c.id,{status:'uncertain',detail:'일부 전달됐을 수 있습니다. 해당 세션과 message.md를 확인하세요.',at:Date.now()})}
+      try{recent.set(c.id,{...await deliver({command,target:t,hcCall,workspace,onScreen:async screen=>{await publishScreen(t,{...screen,captureId:c.id});refreshed.add(t.id)}}),at:Date.now()})}catch{recent.set(c.id,{status:'uncertain',detail:'일부 전달됐을 수 있습니다. 해당 세션과 message.md를 확인하세요.',at:Date.now()})}
       store.setDelivery(tkey(t),c.id,recent.get(c.id).status);
+      }
       console.log('Command '+c.id+' '+recent.get(c.id).status);
      }
     }

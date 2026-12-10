@@ -132,7 +132,7 @@ export async function handle(req,env=process.env){
    return json({error:'not_found',hint:'use /<slug>/api/*'},404);
   }
   if(!SLUG.test(first)||RESERVED.has(first))return json({error:'not_found'},404);
-  const base='/'+first,isAgent=parts[1]==='api'&&parts[2]==='agent';
+  const base='/'+first,isAgent=parts[1]==='api'&&(parts[2]==='agent'||parts[2]==='uploads'&&parts.length===4);
   // Agent calls authenticate with X-Bridge-Key inside the worker; everything else needs the cookie session.
   const authed=isAuthed(req,env);
   const entry=req.method==='GET'&&(parts.length===1||(parts.length===2&&parts[1]==='requests'));

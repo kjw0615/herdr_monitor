@@ -113,14 +113,14 @@ async function login(req,url,env){
  return loginSuccess(target,env);
 }
 
-function projectLoginModal(target,error=''){
+function projectLoginModal(target,error='',status=error?401:200){
  const styles=PAGE_CSS+'dialog{box-sizing:border-box;width:min(420px,calc(100% - 32px));border:1px solid #ccd4cc;border-radius:16px;padding:24px;color:inherit;background:#fff}dialog::backdrop{background:#17241cb3}dialog label{display:block;margin:12px 0 4px}dialog input,dialog button{box-sizing:border-box;width:100%}dialog button{margin-top:12px}dialog a{color:inherit}@media(prefers-color-scheme:dark){dialog{background:#1c241f;border-color:#3a493f}}';
  const markup=`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>프로젝트 인증 · Herdr Monitor</title><style>${styles}</style></head><body>
  <dialog open aria-labelledby="entry-title"><h1 id="entry-title">프로젝트 모니터링</h1><form method="post" action="${esc(target)}">
  <label for="entry-password">관리자 비밀번호</label><input id="entry-password" name="password" type="password" autocomplete="current-password" required autofocus>
  ${error?`<p class="err" role="alert">${esc(error)}</p>`:''}<button type="submit">입장</button></form><p><a href="/">메인 화면으로</a></p></dialog>
  <script>const modal=document.querySelector('dialog');if(typeof modal.showModal==='function'){modal.close();modal.showModal();modal.addEventListener('cancel',event=>{event.preventDefault();location.assign('/')})}</script></body></html>`;
- return html(markup,error?401:200);
+ return html(markup,status,{'Referrer-Policy':'same-origin'});
 }
 
 export async function handle(req,env=process.env){
@@ -150,7 +150,7 @@ export async function handle(req,env=process.env){
   const target=safeReturn(url.pathname);
   const entry=target!=='/'&&(req.method==='GET'||req.method==='POST');
   if(entry&&req.method==='POST'){
-   if(req.headers.get('Origin')!==url.origin)return json({error:'origin'},403);
+   if(req.headers.get('Origin')!==url.origin)return projectLoginModal(target,'접속 출처를 확인하지 못했습니다. 이 페이지를 다시 열고 시도해 주세요.',403);
    const form=new URLSearchParams(await req.text());
    if(!checkPassword(form.get('password')||'',env))return projectLoginModal(target,'비밀번호가 올바르지 않습니다.');
    return loginSuccess(target,env);

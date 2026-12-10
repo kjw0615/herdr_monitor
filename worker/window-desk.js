@@ -128,19 +128,21 @@ export function windowDesk(){
  function canSend(s){return !busy&&data?.auth===true&&online()&&!!s?.canSend&&s.state==='live'}
  // 전송은 기존 확인창과 전송 경로를 그대로 쓴다. 공용 입력창에 내용을 옮겨 담아 호출한다.
  function ask(id){
-  const input=panelOf(id)?.querySelector('.win-say textarea');if(!input||!input.value.trim()||$('sendDialog').open)return;
+  const input=panelOf(id)?.querySelector('.win-say textarea');if(!input||!input.value.trim()&&!attach.items(id).length||attach.preparing(id)||$('sendDialog').open)return;
   if(selected!==id){selected=id;loadDraft()}
   $('prompt').value=input.value;countChars();render();previewPrompt();
  }
  function enable(){
   if(!on)return;
   for(const p of panels()){
-   const s=find(p.dataset.sessionId),t=p.querySelector('.win-say textarea'),b=p.querySelector('.win-say button');if(!s||!t||!b)continue;
+   const s=find(p.dataset.sessionId),t=p.querySelector('.win-say textarea'),b=p.querySelector('.win-say .primary');if(!s||!t||!b)continue;
    const v=readDraft(s.id);if(t.value!==v){t.value=v;grow(p)}
    t.placeholder=s.canSend?s.label+'에게 보낼 내용':'모니터링 전용 세션';
-   b.disabled=!canSend(s)||!t.value.trim();
+   b.disabled=!ready(s,t.value);attach.show(p.querySelector('.win-say .attach-chips'),p.querySelector('.win-say .attach-button'),s.id);grow(p);
   }
  }
+
+ const ready=(s,text)=>canSend(s)&&!attach.preparing(s.id)&&(!!text.trim()||!!attach.items(s.id).length);
 
  // ── 스크롤 위치: 맨 아래를 보고 있었다면 창 크기가 바뀌어도 맨 아래에 붙여 둔다 ──
  // 크기가 바뀐 뒤에는 이전 위치를 알 수 없으므로 스크롤할 때마다 기억해 둔다. 숨겨졌던 창은 보던 위치로 되돌린다.
@@ -166,12 +168,15 @@ export function windowDesk(){
   for(const sc of panel.querySelectorAll('.terminal'))keepScroll(sc);
   const form=el('form','','win-say'),input=el('textarea',''),send=el('button','전송','btn primary');
   input.rows=2;input.maxLength=8000;input.setAttribute('aria-label','보낼 내용');send.disabled=true;
-  input.oninput=()=>{writeDraft(id,input.value);if(selected===id){pending=null;$('prompt').value=input.value;countChars()}const s=find(id);send.disabled=!canSend(s)||!input.value.trim();grow(panel)};
+  input.oninput=()=>{writeDraft(id,input.value);if(selected===id){pending=null;$('prompt').value=input.value;countChars()}send.disabled=!ready(find(id),input.value);grow(panel)};
   // 한글 조합 중의 Enter 는 글자 확정이므로 넘긴다. Shift+Enter 는 줄바꿈.
   input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!e.repeat)ask(id)}};
   input.onfocus=()=>{front(panel);if(selected!==id){markSeen(id);pick(id)}};
   form.onsubmit=e=>{e.preventDefault();ask(id)};
-  form.append(input,send);panel.append(form);
+  const chips=el('div','','attach-chips'),clip=el('button','📎','btn attach-button'),file=el('input','');
+  clip.type='button';clip.disabled=true;clip.title='이미지 첨부 (Ctrl+V 로 붙여넣기)';clip.setAttribute('aria-label','이미지 첨부');
+  file.type='file';file.accept='image/png,image/jpeg,image/webp';file.multiple=true;file.hidden=true;attach.bind(input,clip,file,()=>id);
+  form.append(chips,clip,file,input,send);panel.append(form);
   for(const dir of ['n','s','e','w','ne','nw','se','sw']){
    const rz=el('div','','rz '+dir);rz.dataset.dir=dir;panel.append(rz);
    rz.addEventListener('pointerdown',e=>{if(on&&e.button===0){e.preventDefault();startResize(panel,dir,rz,e)}});

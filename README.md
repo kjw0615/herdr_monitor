@@ -40,3 +40,5 @@ Vercel + Supabase 기반의 `herdr` 세션 다중 프로젝트 모니터링 대�
 Gemini 5시간·주간 잔량을 읽습니다. 기본 파일 위치는 `%LOCALAPPDATA%/SessionDesk/usage`이며,
 사용자 지정 경로를 쓰면 안티 세션과 브리지에 같은 `SESSION_DESK_USAGE_DIR`를 지정합니다.
 상태줄이 아직 새 값을 보내지 않으면 마지막 관측값이 표시되며, 리셋 시각이 지나면 갱신 대기로 표시됩니다.
+
+기존 Supabase 프로젝트에서 문서 본문 동기화를 배포하기 전에 `supabase/schema.sql`을 적용합니다. 문서 본문을 포함하는 `monitor_kv`는 서버의 `service_role`로만 접근합니다.

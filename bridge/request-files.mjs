@@ -2,7 +2,7 @@ import {readdir,lstat,realpath,rename,unlink,open} from 'node:fs/promises';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {constants} from 'node:fs';
-import {FILE_AREAS,MAX_FILE_BYTES,MAX_FILE_LIST,compareFileMetadata,fileMetadata,filePayload,fileReference,fileScope,validCategory,validName,wellFormed} from '../shared/request-files.mjs';
+import {FILE_AREAS,MAX_FILE_BYTES,MAX_FILE_LIST,MAX_DOCUMENT_CHANGES,compareFileMetadata,fileMetadata,filePayload,fileReference,fileRefKey,fileScope,validCategory,validName,wellFormed} from '../shared/request-files.mjs';
 import {samePath} from './discovery.mjs';
 
 export const FILES_DIR='확인요청';
@@ -100,6 +100,37 @@ async function doRead(workspace,ref){
  const content=decode(source.buf);
  if(content===null)return fail(source.buf.length>MAX_BYTES?'too_large':'not_utf8','UTF-8 텍스트로 읽을 수 없습니다.');
  return {status:'done',result:{...ref,content,version:sha256(source.buf)}};
+}
+// The server manifest survives a bridge restart. Only changed bodies and removed
+// references are sent; the metadata list remains a separate, body-free snapshot.
+export async function documentChanges(workspace,metadata,versions){
+ const remaining=new Map(versions),changed=[];
+ let bytes=0,more=false;
+ const append=row=>{
+  const size=Buffer.byteLength(JSON.stringify(row));
+  if(changed.length>=MAX_DOCUMENT_CHANGES||bytes+size>2000000){more=true;return false}
+  changed.push(row);bytes+=size;return true;
+ };
+ for(const entry of metadata){
+  const ref=fileReference(entry),key=fileRefKey(ref),prior=remaining.get(key);
+  remaining.delete(key);
+  const read=await doRead(workspace,ref);
+  if(read.status!=='done'){
+   if(prior&&['folder_missing','file_missing','unsafe_path','not_utf8','too_large'].includes(read.code)
+    &&!append({...ref,version:null,previousVersion:prior.version}))break;
+   continue;
+  }
+  const {content,version}=read.result;
+  if(content.includes('\u0000')){
+   if(prior&&!append({...ref,version:null,previousVersion:prior.version}))break;
+   continue;
+  }
+  if(prior?.version!==version&&!append({...ref,content,version,previousVersion:prior?.version??null}))break;
+ }
+ if(!more)for(const prior of remaining.values()){
+  if(!append({...fileReference(prior),version:null,previousVersion:prior.version}))break;
+ }
+ return {changed,more};
 }
 async function doWrite(workspace,r,ref,ctx){
  if(typeof r.content!=='string'||!wellFormed(r.content)||r.content.includes('\u0000'))return fail('bad_content','저장할 내용이 올바르지 않습니다.');

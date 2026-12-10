@@ -13,10 +13,11 @@ import {closeSession} from './session-close.mjs';
 import {deliver,mailboxEntry as entry} from './delivery.mjs';
 import {collectUsage,readClaudeCache,defaultCacheDir,refreshAllUsage} from './usage.mjs';
 import {mergeUsage} from './usage-state.mjs';
+import {fileRefKey} from '../shared/request-files.mjs';
 import {USAGE_REFRESH} from '../shared/usage-state.mjs';
 import {activityState} from './activity-state.mjs';
 import {readLatestScreen} from './screen.mjs';
-import {collectRequestFiles,createFileHandler,payloadHash} from './request-files.mjs';
+import {collectRequestFiles,createFileHandler,documentChanges,payloadHash} from './request-files.mjs';
 import {createTranscriptStore} from './transcript.mjs';
 import {SYNC_MS,identity,screenHash,commandMemory} from './lightweight.mjs';
 const exec=promisify(execFile);
@@ -69,6 +70,7 @@ export async function runBridge(config){
  };
  const files=createFileHandler({workspace,journal:fileJournal,save});
  let failures=0,first=true,usage={},usagePending=null;
+ let requestFiles,nextDocumentSync=0,documentVersions=null;
  let sessions=[],nextSync=0,syncPending=null,visible=new Set();const following=new Map(),sentHashes=new Map();
  const store=createTranscriptStore(),tkey=t=>({projectKey:key,id:t.id,createdMs:t.createdMs});
  const publishScreen=async(t,{text,session,captureId=''})=>{const clean=redact(text);store.addCapture(tkey(t),clean,{observedAt:Date.now()});const r=store.render(tkey(t)),screen={text:r?r.text:clean,transcript:r?.transcript,...activityState(session,text,t.agent)},fp=identity(t),hash=screenHash(screen);
@@ -83,7 +85,7 @@ export async function runBridge(config){
    usage=mergeUsage(usage,{claude:await readClaudeCache(config.usageDir||defaultCacheDir())});
   }
   const hashes=new Map();const updates=sessions.map(s=>{if(typeof s.text!=='string')return s;const fp=identity(s),hash=screenHash(s);hashes.set(fp,hash);if(sentHashes.get(fp)!==hash)return s;const {text,transcript,screenUpdatedAt,...summary}=s;return summary});
-  const requestFiles=await collectRequestFiles(workspace).catch(()=>undefined);
+  requestFiles=await collectRequestFiles(workspace).catch(()=>undefined);
   const accepted=await call('/api/agent/sync',{sessions:updates,usage,requestFiles});if(commandEpoch===Infinity)commandEpoch=accepted.now;if(!Number.isFinite(commandEpoch))throw Error('Server command epoch unavailable');for(const[fp,hash]of hashes)sentHashes.set(fp,hash);nextSync=Date.now()+SYNC_MS;
  };
  try{await syncScreens();
@@ -166,10 +168,34 @@ export async function runBridge(config){
    // 요청은 이 프로젝트 것만, 서버 시계 기준 남은 시간이 있을 때만 처리한다. 결과 ACK가 실패하면 다음 순환에서 journal 결과를 다시 보낸다.
    const out=c&&c.projectKey===key?await files.handle(c,{deadline:receivedAt+(Number(c.expiresAt)-(work.now||receivedAt))}):{status:'failed',code:'project_mismatch',error:'프로젝트가 맞지 않습니다.'};
    console.log('File request '+c?.id+' '+c?.operation+' '+out.status+(out.code?' '+out.code:''));
-   await call('/api/agent/files-result',{id:c?.id,projectKey:key,...out});
+   await call('/api/agent/files-result',{id:c?.id,projectKey:key,payloadHash:payloadHash(c),...out});
+   if(c.operation==='write'&&out.status==='done'&&documentVersions){
+    const {area,category,name,version}=out.result;
+    const doc={area,category,name,version};documentVersions.set(fileRefKey(doc),doc);
+   }
   }
   for(const c of captures){console.log('Capture request '+c.id+' for '+c.sessionId);const t=sessions.find(s=>s.id===c.sessionId&&s.createdMs===c.sessionCreatedMs);if(t&&c.projectKey===key)following.set(t.id,{target:t,until:Date.now()+60000,captureId:c.id})}
   for(const[id,follow]of following){if(Date.now()>follow.until||(!visible.has(identity(follow.target))&&!follow.captureId)){following.delete(id);continue}if(refreshed.has(id)&&!follow.captureId)continue;const t=follow.target;try{const g=JSON.parse(await hcCall(['get',id]));if(!matchesSession(g,t,workspace)){following.delete(id);continue}const screen=await readLatestScreen({hcCall,address:id,agent:t.agent,status:g.status?.state});await publishScreen(t,{text:screen.text||'',session:g,captureId:follow.captureId});if(follow.captureId)console.log('Capture uploaded '+follow.captureId);follow.captureId='';if(activityState(g,screen.text,t.agent).status==='working')follow.until=Date.now()+60000}catch(e){console.log('Priority screen retry:',redact(e.message))}}
+  if(requestFiles&&Date.now()>=nextDocumentSync){
+   try{
+    if(!documentVersions){
+     const manifest=await call('/api/agent/file-versions',{projectKey:key});
+     documentVersions=new Map(manifest.files.map(doc=>[fileRefKey(doc),doc]));
+    }
+    const {changed,more}=await documentChanges(workspace,requestFiles,documentVersions);
+    if(changed.length){
+     await call('/api/agent/file-documents',{projectKey:key,changed});
+     for(const {area,category,name,version} of changed){
+      const doc={area,category,name,version},id=fileRefKey(doc);
+      if(version)documentVersions.set(id,doc);else documentVersions.delete(id);
+     }
+    }
+    nextDocumentSync=Date.now()+(more?1000:SYNC_MS);
+   }catch(e){
+    documentVersions=null;nextDocumentSync=Date.now()+SYNC_MS;
+    console.log('Document sync retry:',redact(e.message));
+   }
+  }
   // Command receipts are capped by commandMemory; no disk history.
   if(failures)console.log('Connection restored');failures=0;
  }catch(e){failures++;if(failures===1||failures%12===0)console.log('Bridge retry:',redact(e.message))}

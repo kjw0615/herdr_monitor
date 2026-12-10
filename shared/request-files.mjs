@@ -1,6 +1,8 @@
 export const FILE_AREAS=['check','plan','result'];
 export const MAX_FILE_BYTES=262144;
 export const MAX_FILE_LIST=200;
+export const MAX_DOCUMENT_CHANGES=4;
+export const fileRefKey=ref=>JSON.stringify([ref.area,ref.category,ref.name]);
 const RESERVED=/^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])$/i;
 const PRIVATE_NAMES=/^(?:AGENTS|CLAUDE|GEMINI|기본셋팅)\.md$/i;
 export const wellFormed=s=>!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);

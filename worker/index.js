@@ -3,7 +3,7 @@ import {LOCAL_TERMINAL,SESSION_ACTIONS,SESSION_CREATE,SESSION_KINDS,SESSION_MODE
 import { HTML as RAW_HTML } from './page.js';
 import {readFileSync} from 'node:fs';
 import {mergeUsage,USAGE_PROVIDERS,USAGE_REFRESH} from '../shared/usage-state.mjs';
-import {userFiles,pendingFiles,agentFileResult} from './file-api.mjs';
+import {userFiles,pendingFiles,agentFileResult,agentDocuments} from './file-api.mjs';
 // Vercel adaptation: BASE_CSS is inlined once; pageHtml() prefixes every absolute path with the project basePath.
 const BASE_CSS=readFileSync(new URL('../web/base.css',import.meta.url),'utf8');
 const HTML_BASE=RAW_HTML.replace('__BASE_CSS__',()=>BASE_CSS);
@@ -88,6 +88,7 @@ export default {async fetch(req,env){try{
    if(p==='/api/agent/screen-state'){const snapshot=await read(bucket,'snapshot'),s=snapshot?.sessions.find(s=>s.id===b.sessionId);return s?json({session:await currentScreen(bucket,s,snapshot.project?.key),receipt:await captureReceipt(bucket,b.captureId,s)}):json({error:'unknown_target'},404)}
    if(p==='/api/agent/pending'||p==='/api/agent/work'){const items=await pendingCommands(bucket);return json({now:Date.now(),pending:items.length>0,...(p.endsWith('/work')?{visible:await activeViews(bucket,b.projectKey),fileRequests:await pendingFiles(bucket,typeof b.projectKey==='string'?b.projectKey:''),commands:items.filter(c=>c.kind!=='refresh'),captures:items.filter(c=>c.kind==='refresh')}:{})})}
    if(p==='/api/agent/screen'){const snapshot=await read(bucket,'snapshot'),s=snapshot?.sessions.find(s=>s.id===b.sessionId);if(!s||s.state!=='live'||s.createdMs!==b.createdMs||snapshot.project?.key!==b.projectKey)return json({error:'target_changed'},409);const screenText=String(b.text||'').slice(-48000),tr=cleanTranscript(b.transcript,screenText),prevScreen=await read(bucket,'screens/'+fingerprint(s));if(!staleTr(prevScreen?.transcript,tr))await put(bucket,'screens/'+fingerprint(s),{projectKey:b.projectKey,text:screenText,...(tr?{transcript:tr}:{}),status:String(b.status||'').slice(0,80),completionId:String(b.completionId||'').slice(0,180),screenUpdatedAt:Number(b.screenUpdatedAt)||Date.now(),captureId:UUID.test(b.captureId||'')?b.captureId:''});if(UUID.test(b.captureId||'')){await put(bucket,'captures/'+b.captureId,{captureId:b.captureId,sessionId:s.id,createdMs:s.createdMs,screenUpdatedAt:Number(b.screenUpdatedAt)||Date.now()});const queued=await read(bucket,'pending/'+b.captureId);if(queued?.kind==='refresh'&&queued.sessionId===s.id)await bucket.delete('pending/'+b.captureId)}return json({ok:true})}
+  {const r=await agentDocuments(p,b,bucket);if(r)return r}
   {const r=await agentFileResult(p,b,bucket);if(r)return r}
   if(p==='/api/agent/sync'){
    const prevSnap=await read(bucket,'snapshot'),prevByFp=new Map((prevSnap?.sessions||[]).map(x=>[fingerprint(x),x]));

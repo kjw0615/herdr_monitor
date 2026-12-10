@@ -6,8 +6,10 @@
 //   /<slug>/api/agent/*        X-Bridge-Key auth (BRIDGE_KEY) handled by the worker
 //   /api/projects              cookie auth -> project list as JSON
 import worker from '../worker/index.js';
+import {DASHBOARD_STALE_MS,DASHBOARD_EVENT_LIMIT,dashboardStatus} from '../shared/dashboard-events.mjs';
+import {USAGE_PROVIDERS} from '../shared/usage-state.mjs';
 import {createSupabase,projectBucket,supabaseBucket,projectPrefix} from '../lib/supabase-bucket.mjs';
-import {isAuthed,checkPassword,issueSession,sessionCookie,clearCookie} from '../lib/auth.mjs';
+import {isAuthed,checkPassword,issueSession,sessionCookie,clearCookie,issueProjectEntry,checkProjectEntry,projectEntryCookie} from '../lib/auth.mjs';
 
 const SLUG=/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,59}$/;
 const toSlug=s=>String(s||'default').trim().replace(/[^a-zA-Z0-9_-]+/g,'-').replace(/^[-_]+|[-_]+$/g,'').slice(0,60)||'default';
@@ -21,17 +23,60 @@ const bucketFor=(slug,env)=>{let b=buckets.get(slug);if(!b){b=projectBucket(crea
 
 const PAGE_CSS='body{font:15px/1.5 system-ui,sans-serif;margin:0;background:#f4f6f4;color:#1c2a20}main{max-width:960px;margin:0 auto;padding:28px 20px}h1{font-size:22px;margin:0 0 4px}.sub{color:#5b6b60;margin:0 0 22px}.card{background:#fff;border:1px solid #d9e0da;border-radius:10px;padding:16px 18px;margin:0 0 14px}.card h2{font-size:16px;margin:0 0 4px}.card h2 a{color:inherit}.meta{color:#5b6b60;font-size:13px}ul{list-style:none;padding:0;margin:10px 0 0}li{display:flex;gap:8px;align-items:center;padding:3px 0}.dot{width:10px;height:10px;border-radius:50%;background:#9aa59d;flex:none}.working{background:#2e9d4f}.done{background:#2f6fd6}.idle{background:#2e9d4f}.waiting{background:#d9a400}.error,.finished,.offline{background:#d33}form{display:flex;gap:8px;flex-direction:column;max-width:320px}input,button{font:inherit;padding:9px 11px;border-radius:7px;border:1px solid #b8c4bb}button{background:#1f5a34;color:#fff;border:0;cursor:pointer}.err{color:#b00020}@media(prefers-color-scheme:dark){body{background:#141a16;color:#e3ebe5}.card{background:#1c241f;border-color:#2f3b33}.meta,.sub{color:#9fb0a4}input{background:#1c241f;color:inherit;border-color:#3a493f}}';
 
-async function listProjects(env){
- const client=createSupabase(env),root=supabaseBucket(client);
+const PROJECT_SNAPSHOT=/^projects\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,59})\/snapshot$/;
+const statusPriority=['error','waiting','working','starting','done','idle','finished'];
+function summarizeProject(slug,snap,now){
+ const updatedAt=snap.updatedAt||0,online=updatedAt>0&&now-updatedAt<DASHBOARD_STALE_MS;
+ const sessions=(snap.sessions||[]).map(s=>({label:s.label||s.name||s.id,agent:s.agent,state:s.state,status:online?dashboardStatus(s):'offline'}));
+ const status=online?(statusPriority.find(value=>sessions.some(s=>s.status===value))||'idle'):'offline';
+ return {slug,name:snap.project?.name||slug,updatedAt,online,status,sessionCount:sessions.length,sessions};
+}
+async function projectSnapshots(env){
+ const root=supabaseBucket(createSupabase(env));
  const {objects}=await root.list({prefix:'projects/',suffix:'/snapshot',limit:200});
- const out=await Promise.all(objects.map(async o=>{
-  const m=o.key.match(/^projects\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,59})\/snapshot$/);if(!m)return null;
-  const obj=await root.get(o.key),snap=obj?await obj.json():null;if(!snap)return null;
-  const stale=Date.now()-(snap.updatedAt||0)>30000;
-  return {slug:m[1],name:snap.project?.name||m[1],updatedAt:snap.updatedAt||0,online:!stale,
-   sessions:(snap.sessions||[]).map(s=>({label:s.label||s.name||s.id,agent:s.agent,state:s.state,status:stale?'offline':(s.state==='live'?s.status||'idle':s.state||'finished')}))};
+ const rows=await Promise.all(objects.map(async ({key})=>{
+  const match=PROJECT_SNAPSHOT.exec(key);if(!match||RESERVED.has(match[1]))return null;
+  const obj=await root.get(key);return obj?{slug:match[1],snap:await obj.json()}:null;
  }));
- return out.filter(Boolean).sort((a,b)=>a.name.localeCompare(b.name));
+ return rows.filter(row=>row?.snap).sort((a,b)=>(a.snap.project?.name||a.slug).localeCompare(b.snap.project?.name||b.slug,'ko'));
+}
+
+export function dashboardData(rows,authed,now=Date.now()){
+ const projects=rows.map(({slug,snap})=>summarizeProject(slug,snap,now));
+ const response={auth:authed,generatedAt:now,projects};
+ if(!authed)return response;
+ const usage={},attention={waiting:[],errors:[],requests:[]},events=[];
+ for(const [i,{slug,snap}] of rows.entries()){
+  const project=projects[i],ref={projectSlug:slug,projectName:project.name};
+  for(const provider of USAGE_PROVIDERS){
+   const sample=snap.usage?.[provider];
+   if(!sample?.windows?.length||!Number.isFinite(sample.observedAt)||sample.observedAt<=(usage[provider]?.observedAt??-1))continue;
+   usage[provider]={projectSlug:slug,observedAt:sample.observedAt,windows:sample.windows.map(w=>({
+    label:w.label,group:w.group||'',remainingPercent:w.remainingPercent,resetsAt:w.resetsAt||0,
+   }))};
+  }
+  if(project.online)for(const s of project.sessions){
+   if(s.status==='waiting')attention.waiting.push({...ref,label:s.label,agent:s.agent});
+   if(s.status==='error')attention.errors.push({...ref,label:s.label,agent:s.agent});
+  }
+  for(const file of snap.requestFiles||[]){
+   if(file.area==='check'&&file.status==='\uB300\uAE30')attention.requests.push({...ref,category:file.category??null,name:file.name,date:file.date,title:file.title});
+  }
+  for(const e of snap.dashboardEvents||[]){
+   events.push({id:slug+':'+e.id,...ref,at:e.at,type:e.type,
+    ...(e.sessionLabel?{sessionLabel:e.sessionLabel,agent:e.agent,status:e.status}:{})});
+  }
+  if(!project.online&&project.updatedAt){
+   const at=project.updatedAt+DASHBOARD_STALE_MS;
+   events.push({id:slug+':offline:'+at,...ref,at,type:'project_offline'});
+  }
+ }
+ attention.requests.sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+ events.sort((a,b)=>b.at-a.at);
+ return {...response,usage,attention,events:events.slice(0,DASHBOARD_EVENT_LIMIT)};
+}
+async function listProjects(env){
+ return dashboardData(await projectSnapshots(env),false).projects;
 }
 
 async function dashboard(env){
@@ -41,7 +86,12 @@ async function dashboard(env){
  return html(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Herdr Monitor</title><style>${PAGE_CSS}</style></head><body><main><h1>Herdr Monitor</h1><p class="sub">전체 프로젝트와 세션 현황 · 화면 내용과 작업 전달은 로그인 후 프로젝트 페이지에서 볼 수 있습니다.</p>${failure?`<p class="err">${esc(failure)}</p>`:''}${cards||(failure?'':'<p class="meta">연결된 프로젝트가 없습니다.</p>')}<p><a href="/login">로그인</a></p></main><script>setTimeout(()=>location.reload(),15000)</script></body></html>`);
 }
 
-function safeReturn(v){return typeof v==='string'&&/^\/[a-z0-9/-]*$/.test(v)&&!v.startsWith('//')?v:'/'}
+function safeReturn(value){
+ if(typeof value!=='string')return '/';
+ const match=/^\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,59})(\/requests)?\/?$/.exec(value);
+ if(!match||RESERVED.has(match[1]))return '/';
+ return '/'+match[1]+(match[2]||'');
+}
 function loginPage(returnTo,error=''){
  return html(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>로그인 · Herdr Monitor</title><style>${PAGE_CSS}</style></head><body><main><h1>로그인</h1><p class="sub">관리자 비밀번호를 입력하세요.</p>${error?`<p class="err">${esc(error)}</p>`:''}<form method="post" action="/login"><input type="hidden" name="returnTo" value="${esc(returnTo)}"><input type="password" name="password" autocomplete="current-password" autofocus required><button>로그인</button></form></main></body></html>`,error?401:200);
 }
@@ -52,7 +102,11 @@ async function login(req,url,env){
 
  const form=new URLSearchParams(await req.text());
  if(!checkPassword(form.get('password')||'',env))return loginPage(safeReturn(form.get('returnTo')),'비밀번호가 올바르지 않습니다.');
- return new Response(null,{status:303,headers:{...SEC,Location:safeReturn(form.get('returnTo')),'Set-Cookie':sessionCookie(issueSession(env),env)}});
+ const target=safeReturn(form.get('returnTo'));
+ const headers=new Headers({...SEC,Location:target});
+ headers.append('Set-Cookie',sessionCookie(issueSession(env),env));
+ if(target!=='/')headers.append('Set-Cookie',projectEntryCookie(target,issueProjectEntry(target,env),env));
+ return new Response(null,{status:303,headers});
 }
 
 export async function handle(req,env=process.env){
@@ -67,6 +121,10 @@ export async function handle(req,env=process.env){
     try{const b=await req.clone().json();slug=toSlug(b?.project?.slug||b?.project?.name||b?.projectKey)}catch{}
     return await worker.fetch(req,{BUCKET:bucketFor(slug,env),BRIDGE_KEY:env.BRIDGE_KEY,base:'/'+slug,authed:false});
    }
+   if(parts[1]==='dashboard'&&parts.length===2){
+    if(req.method!=='GET')return json({error:'method'},405);
+    return json(dashboardData(await projectSnapshots(env),isAuthed(req,env)));
+   }
    if(!isAuthed(req,env))return json({error:'signin_required'},401);
    if(parts[1]==='projects')return json({projects:await listProjects(env)});
    return json({error:'not_found',hint:'use /<slug>/api/*'},404);
@@ -75,8 +133,16 @@ export async function handle(req,env=process.env){
   const base='/'+first,isAgent=parts[1]==='api'&&parts[2]==='agent';
   // Agent calls authenticate with X-Bridge-Key inside the worker; everything else needs the cookie session.
   const authed=isAuthed(req,env);
-  if(!isAgent&&!authed)return parts[1]==='api'?json({error:'signin_required'},401):Response.redirect(url.origin+'/login?returnTo='+encodeURIComponent(url.pathname),302);
-  return await worker.fetch(req,{BUCKET:bucketFor(first,env),BRIDGE_KEY:env.BRIDGE_KEY,base,authed});
+  const entry=req.method==='GET'&&(parts.length===1||(parts.length===2&&parts[1]==='requests'));
+  const target=entry?safeReturn(url.pathname):'/';
+  if(entry&&(!authed||!checkProjectEntry(req,target,env)))
+   return Response.redirect(url.origin+'/login?returnTo='+encodeURIComponent(target),302);
+  if(!isAgent&&!authed)return parts[1]==='api'?json({error:'signin_required'},401):Response.redirect(url.origin+'/login?returnTo=%2F',302);
+  const response=await worker.fetch(req,{BUCKET:bucketFor(first,env),BRIDGE_KEY:env.BRIDGE_KEY,base,authed});
+  if(!entry)return response;
+  const headers=new Headers(response.headers);
+  headers.append('Set-Cookie',projectEntryCookie(target,'',env));
+  return new Response(response.body,{status:response.status,headers});
  }catch(e){if(env.DEBUG_ERR)console.error(e);
   return json({error:'서버 오류. 잠시 후 다시 시도해 주세요.'},500);
  }

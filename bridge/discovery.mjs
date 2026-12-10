@@ -4,9 +4,18 @@ import {activityState} from './activity-state.mjs';
 export const samePath=(a,b)=>!!a&&!!b&&path.resolve(a).replace(/\\/g,'/').toLowerCase()===path.resolve(b).replace(/\\/g,'/').toLowerCase();
 const AGENT_LABELS={antigravity:'안티',claude:'클로드',codex:'코덱스'};
 export function detectAgent(value){const s=String(value).toLowerCase();if(/(?:^|[\\/\s])codex(?:\.exe)?(?:$|\s)/.test(s))return 'codex';if(/(?:^|[\\/\s])claude(?:-code|\.exe)?(?:$|\s)/.test(s))return 'claude';if(/(?:^|[\\/\s])(?:antigravity|agy)(?:\.exe)?(?:$|\s)/.test(s))return 'antigravity';return null}
+function attachArgv(argv){
+ if(!Array.isArray(argv))return false;
+ const program=path.win32.basename(String(argv[0]||'')).toLowerCase();
+ if(program==='hc'||program==='hc.exe')return argv[1]==='attach';
+ if(!/^(?:powershell|pwsh|cmd|bash|sh|zsh)(?:\.exe)?$/.test(program))return false;
+ const flag=argv.findIndex(arg=>/^(?:-c|-command|\/c)$/i.test(arg));
+ return flag>=0&&/^\s*(?:&\s*)?(?:"[^"]*[\\/]hc(?:\.exe)?"|'[^']*[\\/]hc(?:\.exe)?'|(?:[^\s"']*[\\/])?hc(?:\.exe)?)\s+attach(?:\s|$)/i.test(argv[flag+1]||'');
+}
+const isAttachWrapper=g=>attachArgv(g.argv)||attachArgv(g.foreground?.argv);
 const sessionAgent=(g,fallback)=>detectAgent(g.status?.app||g.foreground?.argv?.join(' ')||g.foreground?.name||g.argv?.[0]||fallback);
 export function matchesSession(g,target,workspace){
- return g.state==='live'&&samePath(g.cwd,workspace)&&(g.name||target.id)===target.name
+ return g.state==='live'&&!isAttachWrapper(g)&&samePath(g.cwd,workspace)&&(g.name||target.id)===target.name
   &&(Number(g.created_ms)||0)===target.createdMs&&sessionAgent(g)===target.agent;
 }
 export async function discover({hcCall,workspace,visible=null}){
@@ -15,7 +24,7 @@ export async function discover({hcCall,workspace,visible=null}){
   if(t.state!=='live'||!samePath(t.cwd,workspace)||!detectAgent(t.agent))continue;
   const g=JSON.parse(await hcCall(['get',t.address]));
   const agent=sessionAgent(g,t.agent);
-  if(!agent||!samePath(g.cwd,workspace)||g.state!=='live')continue;
+  if(!agent||isAttachWrapper(g)||!samePath(g.cwd,workspace)||g.state!=='live')continue;
   const wanted=visible===null||visible.has(t.address+':'+Number(g.created_ms||0));
   let text='';if(wanted)try{text=(await readLatestScreen({hcCall,address:t.address,agent,status:g.status?.state})).text||''}catch{text='최근 출력을 읽지 못했습니다.'}
   const {status,completionId}=activityState(g,text,agent);

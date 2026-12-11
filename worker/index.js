@@ -80,6 +80,7 @@ async function pendingCommands(bucket){
  const list=await bucket.list({prefix:'pending/',limit:1000});const items=await Promise.all(list.objects.map(async o=>{const c=await read(bucket,o.key);if(!c)return null;if(c.expiresAt<Date.now()){await bucket.delete(o.key);return null}return c.ack?null:c}));return items.filter(Boolean).sort((a,b)=>a.createdAt-b.createdAt).slice(0,10)
 }
 async function activeViews(bucket,projectKey){const viewers=await read(bucket,'viewers')||{};const out=new Map();for(const v of Object.values(viewers))if(v.until>Date.now()&&v.projectKey===projectKey)for(const s of v.sessions||[])out.set(fingerprint(s),s);return [...out.values()].slice(0,60)}
+const STATE_TEXT_LINES=150,tailLines=(t,n)=>{let i=t.length;for(let c=0;c<n;c++){i=t.lastIndexOf(String.fromCharCode(10),i-1);if(i<0)return t}return t.slice(i+1)};
 const summary=s=>{const{text,transcript,captureId,...rest}=s;return {...rest,summary:String(s.summary||'').slice(-180)}};
 async function currentScreen(bucket,s,projectKey){if(s.state!=='live')return s;const newer=await read(bucket,'screens/'+fingerprint(s));if(newer?.projectKey!==projectKey)return s;const same=newer.transcript&&s.transcript&&newer.transcript.generation===s.transcript.generation,newerTime=newer.screenUpdatedAt>(s.screenUpdatedAt||0);
  // Within one bridge generation the higher sequence is the more complete record, whatever the clocks say.
@@ -149,7 +150,7 @@ export default {async fetch(req,env){try{
  if(p==='/api/state'&&req.method==='GET'){
   let snapshot=await read(bucket,'snapshot');const wanted=new Set((url.searchParams.get('visible')||'').split(',').slice(0,60));
   if(snapshot)snapshot.sessions=await Promise.all(snapshot.sessions.map(async s=>wanted.has(fingerprint(s))?currentScreen(bucket,s,snapshot.project?.key):summary(s)));
-  if(snapshot){delete snapshot.dashboardEvents;if(!authed){delete snapshot.requestFiles;delete snapshot.requestImages}}
+  if(snapshot){delete snapshot.dashboardEvents;if(!authed||url.searchParams.get('includeFiles')!=='1')delete snapshot.requestFiles;if(!authed)delete snapshot.requestImages;snapshot.sessions=snapshot.sessions.map(s=>typeof s.text==='string'?{...s,text:tailLines(s.text,STATE_TEXT_LINES)}:s)}
   const seen=Object.fromEntries(await Promise.all((snapshot?.sessions||[]).map(async s=>[fingerprint(s),(await read(bucket,'seen/'+fingerprint(s)))?.completionId||''])));
   const value={auth:authed,roles:ROLES,snapshot,seen},version={...value,snapshot:snapshot?{...snapshot,updatedAt:0}:null};
   const etag='"'+await digest(JSON.stringify(version))+'"',extra={...headers,ETag:etag,'X-Server-Now':String(Date.now()),'X-Snapshot-At':String(snapshot?.updatedAt||0)};

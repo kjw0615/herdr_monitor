@@ -408,19 +408,35 @@ function render(){
  enable();
 }
 async function api(path,b,timeout){const r=await fetch(path,{...(timeout?{signal:AbortSignal.timeout(timeout)}:{}),method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});const v=await r.json();if(!r.ok)throw Error(v.error||'요청 실패');return v}
-function mergeNewerScreens(next){for(const s of next?.snapshot?.sessions||[]){const old=data?.snapshot?.sessions?.find(v=>v.id===s.id&&v.createdMs===s.createdMs);if(s.state==='live'&&old&&(typeof s.text!=='string'||(old.screenUpdatedAt||0)>(s.screenUpdatedAt||0)))Object.assign(s,{text:old.text,transcript:old.transcript,screenUpdatedAt:old.screenUpdatedAt})}return next}
+function mergeNewerScreens(next){
+ if(!data?.snapshot||!next?.snapshot||data.snapshot.project?.key!==next.snapshot.project?.key)return next;
+ const previous=new Map(data.snapshot.sessions.map(s=>[s.id+':'+s.createdMs,s]));
+ for(const s of next.snapshot.sessions){
+  const old=previous.get(s.id+':'+s.createdMs);
+  if(typeof old?.text!=='string')continue;
+  if(s.unchanged&&s.screenVersion===old.screenVersion){
+   Object.assign(s,{text:old.text,transcript:old.transcript});
+  }else if(s.state==='live'&&((!s.unchanged&&typeof s.text!=='string')||(old.screenUpdatedAt||0)>(s.screenUpdatedAt||0))){
+   Object.assign(s,{text:old.text,transcript:old.transcript,screenUpdatedAt:old.screenUpdatedAt,screenVersion:old.screenVersion});
+  }
+ }
+ return next;
+}
 function visibleSessions(){if(desk.on)return desk.visible();if(document.hidden||location.pathname==='/requests'||$('monitorPage').hidden)return[];return sessions().filter(s=>(mode==='individual'?s.id===selected:mode==='all'||visibleIds.has(s.id))&&(!viewObserver||inView.has(s.id)))}
 async function syncView(force=false){if(!data?.snapshot?.project?.key)return;const shown=visibleSessions().map(s=>({id:s.id,createdMs:s.createdMs})),sig=JSON.stringify([data.snapshot.project.key,shown]);if(!force&&sig===viewSig&&Date.now()-viewAt<10000)return;
  await api('/api/view',{viewerId,projectKey:data.snapshot.project.key,sessions:shown},4000);viewSig=sig;viewAt=Date.now()}
 function queueView(){if(viewQueued||!data)return;viewQueued=true;setTimeout(async()=>{viewQueued=false;syncView().catch(()=>{});if(!polling)await refresh()},0)}
 const viewObserver=typeof window.IntersectionObserver==='function'?new window.IntersectionObserver(entries=>{let changed=false;for(const e of entries){const id=e.target.dataset.sessionId,was=inView.has(id);if(e.isIntersecting)inView.add(id);else inView.delete(id);if(was!==inView.has(id))changed=true}if(changed)queueView()}):null;
 function observePanels(){for(const p of $('terminalGrid').children)if(viewObserver&&!p._observed){p._observed=true;viewObserver.observe(p)}}
-async function refreshTarget(){if(screenPolling||!trackingSession||!data?.snapshot||!visibleSessions().some(s=>s.id===trackingSession))return;screenPolling=true;const id=trackingSession,commandId=trackingCommand;try{const r=await fetch('/api/screen?sessionId='+encodeURIComponent(id)+'&commandId='+encodeURIComponent(commandId)+'&captureId='+encodeURIComponent(trackingCapture),{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('화면을 가져오지 못했습니다. 다시 확인 중입니다.');const v=await r.json();if(v.now)serverOffset=v.now-Date.now();const s=data.snapshot.sessions.find(s=>s.id===id&&s.createdMs===v.session?.createdMs);if(s&&(v.session.screenUpdatedAt||0)>=(s.screenUpdatedAt||0)){Object.assign(s,{text:v.session.text,transcript:v.session.transcript,status:v.session.status,completionId:v.session.completionId,screenUpdatedAt:v.session.screenUpdatedAt});acceptCapture(s);data.snapshot.updatedAt=Math.max(data.snapshot.updatedAt,v.updatedAt||0);render()}if(commandId===trackingCommand&&v.ack)$('notice').textContent=statusName[v.ack.status]||v.ack.status;if(trackingCapture&&v.receipt?.captureId===trackingCapture){$('notice').textContent='화면을 갱신했습니다.';trackingCapture=''}if(v.session?.status==='working')quickRefreshUntil=Date.now()+60000}catch(e){if(commandId===trackingCommand)$('notice').textContent=e.message}finally{screenPolling=false}}
+async function refreshTarget(){if(screenPolling||!trackingSession||!data?.snapshot||!visibleSessions().some(s=>s.id===trackingSession))return;screenPolling=true;const id=trackingSession,commandId=trackingCommand;try{const r=await fetch('/api/screen?sessionId='+encodeURIComponent(id)+'&commandId='+encodeURIComponent(commandId)+'&captureId='+encodeURIComponent(trackingCapture),{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('화면을 가져오지 못했습니다. 다시 확인 중입니다.');const v=await r.json();if(v.now)serverOffset=v.now-Date.now();const s=data.snapshot.sessions.find(s=>s.id===id&&s.createdMs===v.session?.createdMs);if(s&&(v.session.screenUpdatedAt||0)>=(s.screenUpdatedAt||0)){Object.assign(s,{text:v.session.text,transcript:v.session.transcript,screenVersion:undefined,status:v.session.status,completionId:v.session.completionId,screenUpdatedAt:v.session.screenUpdatedAt});acceptCapture(s);data.snapshot.updatedAt=Math.max(data.snapshot.updatedAt,v.updatedAt||0);render()}if(commandId===trackingCommand&&v.ack)$('notice').textContent=statusName[v.ack.status]||v.ack.status;if(trackingCapture&&v.receipt?.captureId===trackingCapture){$('notice').textContent='화면을 갱신했습니다.';trackingCapture=''}if(v.session?.status==='working')quickRefreshUntil=Date.now()+60000}catch(e){if(commandId===trackingCommand)$('notice').textContent=e.message}finally{screenPolling=false}}
 function recover(){failCount=0;failedFetch=false;if(errorNotice&&$('notice').textContent===errorNotice)$('notice').textContent='';errorNotice=''}
 function goHome(){window.location.href='/'}
 async function refresh(){if(polling)return;polling=true;try{
- const visible=visibleSessions().map(s=>s.id+':'+s.createdMs).sort().join(','),key='/api/state'+(visible?'?visible='+encodeURIComponent(visible):'');
- const r=await fetch(key,{cache:'no-store',headers:stateKey===key&&stateETag?{'If-None-Match':stateETag}:{},signal:AbortSignal.timeout(8000)});
+ const shown=visibleSessions(),visible=shown.map(s=>s.id+':'+s.createdMs).sort().join(','),key='/api/state'+(visible?'?visible='+encodeURIComponent(visible):'');
+ const versions=shown.filter(s=>typeof s.text==='string'&&s.screenVersion).map(s=>s.screenVersion).join(',');
+ const headers=stateKey===key&&stateETag?{'If-None-Match':stateETag}:{};
+ if(versions)headers['X-Screen-Versions']=versions;
+ const r=await fetch(key,{cache:'no-store',headers,signal:AbortSignal.timeout(8000)});
  const now=Number(r.headers?.get('X-Server-Now')),heartbeat=Number(r.headers?.get('X-Snapshot-At'));if(now)serverOffset=now-Date.now();
  if(r.status===304){if(data?.snapshot&&heartbeat)data.snapshot.updatedAt=heartbeat;const recovered=failedFetch;recover();if(!online())stateETag='';if(recovered||online()!==shownOnline)render();else enable();return}
  if(r.status===404||r.status===410){goHome();return}

@@ -1,13 +1,27 @@
 ﻿import {execFile} from 'node:child_process';
-import {access, stat} from 'node:fs/promises';
+import {access, readFile, stat} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {promisify} from 'node:util';
-import {parseArgs} from 'node:util';
+import {parseArgs, parseEnv, promisify} from 'node:util';
 import {discover} from './discovery.mjs';
 import {redact, remoteOrigin, runBridge} from './agent.mjs';
 
 const exec = promisify(execFile);
+const keyFrom = env => env.HERDR_BRIDGE_KEY || env.BRIDGE_KEY;
+
+async function loadBridgeKey() {
+  const envKey = keyFrom(process.env);
+  if (envKey) return envKey;
+
+  let contents;
+  try {
+    contents = await readFile(new URL('../.env', import.meta.url), 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return undefined;
+    throw new Error('Could not read the bridge root .env file');
+  }
+  return keyFrom(parseEnv(contents.replace(/^\uFEFF/, '')));
+}
 
 export async function start(args = process.argv.slice(2)) {
   if (Number(process.versions.node.split('.')[0]) < 22) {
@@ -46,8 +60,9 @@ export async function start(args = process.argv.slice(2)) {
   }
 
   const url = values.url ?? process.env.MONITOR_URL;
-  const bridgeKey = process.env.BRIDGE_KEY;
-  if (!url || !bridgeKey) throw new Error('Set MONITOR_URL (or pass --url) and BRIDGE_KEY');
+  if (!url) throw new Error('Set MONITOR_URL or pass --url');
+  const bridgeKey = await loadBridgeKey();
+  if (!bridgeKey) throw new Error('Set HERDR_BRIDGE_KEY or BRIDGE_KEY in the environment or bridge root .env');
   await runBridge({url: remoteOrigin(url).origin, bridgeKey, workspace, hc});
 }
 

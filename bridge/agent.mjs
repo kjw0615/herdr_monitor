@@ -9,10 +9,11 @@ import os from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {discover,samePath,matchesSession} from './discovery.mjs';
-import {SESSION_CREATE,SESSION_KINDS,SESSION_OPEN_APP,UUID_V4} from '../shared/session-create.mjs';
+import {SESSION_CREATE,SESSION_KINDS,SESSION_OPEN_APP,SESSION_RENAME,UUID_V4} from '../shared/session-create.mjs';
 import {launchSession} from './session-create.mjs';
 import {openSessionInApp} from './session-app-view.mjs';
 import {closeSession} from './session-close.mjs';
+import {renameSession} from './session-rename.mjs';
 import {deliver,mailboxEntry as entry} from './delivery.mjs';
 import {collectUsage,readClaudeCache,defaultCacheDir,refreshAllUsage} from './usage.mjs';
 import {mergeUsage} from './usage-state.mjs';
@@ -156,12 +157,23 @@ export async function runBridge(config){
       const target=sessions.find(s=>s.id===c.terminal&&s.createdMs===c.createdMs);
       const result=c.kind===SESSION_CREATE?await launchSession({request:c,workspace,hcCall,appCall})
        :c.kind===SESSION_OPEN_APP?await openSessionInApp({request:c,target,workspace,appCall,hcCall})
+       :c.kind===SESSION_RENAME?await renameSession({request:c,target,workspace,hcCall})
        :await closeSession({request:c,target,workspace,hcCall});
-      recent.set(c.id,{...result,at:Date.now()});
-      if(result.terminal)nextSync=0;
+      const needsSync=c.kind===SESSION_RENAME&&result.status==='accepted';
+      recent.set(c.id,{...result,needsSync,at:Date.now()});
+      if(result.terminal&&!needsSync)nextSync=0;
      }
     }
-    await call('/api/agent/ack',{id:c.id,...recent.get(c.id)});
+    let {needsSync,...receipt}=recent.get(c.id);
+    if(needsSync){
+     // Cache the label result before syncing so a transient failure never repeats hc label.
+     await syncPending;
+     await syncScreens({pollUsage:false});
+     const updated=sessions.find(s=>s.id===c.terminal&&s.createdMs===c.createdMs);
+     if(updated?.label!==c.displayName)receipt={...receipt,status:'uncertain',detail:'변경된 이름을 세션 목록에서 확인하지 못했습니다.'};
+     recent.set(c.id,receipt);
+    }
+    await call('/api/agent/ack',{id:c.id,...receipt});
     continue;
    }
    if(!validCommand(c,work.now||Date.now()))continue;

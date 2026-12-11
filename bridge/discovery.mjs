@@ -13,8 +13,15 @@ function attachArgv(argv){
  return flag>=0&&/^\s*(?:&\s*)?(?:"[^"]*[\\/]hc(?:\.exe)?"|'[^']*[\\/]hc(?:\.exe)?'|(?:[^\s"']*[\\/])?hc(?:\.exe)?)\s+attach(?:\s|$)/i.test(argv[flag+1]||'');
 }
 const isAttachWrapper=g=>attachArgv(g.argv)||attachArgv(g.foreground?.argv);
+function nodeAgent(argv){
+ if(!/^(?:node|node\.exe)$/i.test(path.win32.basename(argv?.[0]||'')))return null;
+ const entry=String(argv[1]||'').replace(/\\/g,'/').toLowerCase();
+ if(entry.endsWith('/@openai/codex/bin/codex.js'))return 'codex';
+ if(entry.endsWith('/@anthropic-ai/claude-code/cli.js'))return 'claude';
+ return null;
+}
 const sessionAgent=(g,fallback)=>detectAgent(g.status?.app)||detectAgent(g.foreground?.argv?.[0])
- ||detectAgent(g.foreground?.name)||detectAgent(g.argv?.[0])||detectAgent(fallback);
+ ||detectAgent(g.foreground?.name)||nodeAgent(g.foreground?.argv)||detectAgent(g.argv?.[0])||detectAgent(fallback);
 export function matchesSession(g,target,workspace){
  return g.state==='live'&&!isAttachWrapper(g)&&samePath(g.cwd,workspace)&&(g.name||target.id)===target.name
   &&(Number(g.created_ms)||0)===target.createdMs&&sessionAgent(g)===target.agent;

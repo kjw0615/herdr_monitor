@@ -1,3 +1,5 @@
+import path from 'node:path';
+import {samePath} from './discovery.mjs';
 import {LOCAL_TERMINAL,sessionOptions} from '../shared/session-create.mjs';
 
 const launch={
@@ -6,7 +8,34 @@ const launch={
  codex:['codex','--dangerously-bypass-approvals-and-sandbox'],
 };
 
-export async function launchSession({request,workspace,hcCall}){
+async function launchInApp({appCall,hcCall,workspace,argv,displayName}){
+ let spaces;
+ try{({spaces}=JSON.parse(await appCall(['ls'])))}
+ catch(error){
+  if(error?.code==='ENOENT'||/no Herdr window/i.test(error?.stderr||''))return null;
+  throw error;
+ }
+ if(!Array.isArray(spaces))throw Error('Invalid Herdr space listing');
+ const {terminals}=JSON.parse(await hcCall(['ls','--json']));
+ const addresses=new Set(terminals.filter(t=>t.state==='live'&&samePath(t.cwd,workspace)).map(t=>t.address));
+ const local=spaces.filter(space=>!space.machine);
+ const space=local.find(space=>space.tabs?.some(tab=>tab.terminals?.some(pane=>addresses.has(pane.terminal))))
+  ||local.find(space=>samePath(space.folder,workspace));
+ const options={folder:workspace,argv,focus:false};
+ const command=space?['tab.new',{...options,space:space.id,name:displayName}]
+  :['space.new',{...options,name:path.basename(workspace),tab:displayName}];
+ // An app-owned pane provides the current OSC palette when the program first queries it.
+ const result=JSON.parse(await appCall(['do',command[0],JSON.stringify(command[1])]));
+ if(!LOCAL_TERMINAL.test(result?.terminal||''))return result;
+ const terminal=result.terminal;
+ try{await hcCall(['label',terminal,'display-name='+displayName])}catch{/* The app tab already carries the name. */}
+ try{
+  const current=JSON.parse(await hcCall(['get',terminal]));
+  return {address:terminal,state:current.state};
+ }catch{return {address:terminal}}
+}
+
+export async function launchSession({request,workspace,hcCall,appCall}){
  const options=sessionOptions(request);
  if(!options)return {status:'failed',detail:'세션 생성 옵션이 올바르지 않습니다.'};
  const [program,...fullAccessFlags]=launch[options.agent];
@@ -16,7 +45,8 @@ export async function launchSession({request,workspace,hcCall}){
  if(options.model)argv.push('--model',options.model);
  let result;
  try{
-  result=JSON.parse(await hcCall(['run','--bg','--json','--no-parent','--cwd',workspace,
+  if(appCall)result=await launchInApp({appCall,hcCall,workspace,argv,displayName:options.displayName});
+  if(result==null)result=JSON.parse(await hcCall(['run','--bg','--json','--no-parent','--cwd',workspace,
    '--label','display-name='+options.displayName,'--',...argv]));
  }catch(error){
   if(error?.code==='ENOENT')return {status:'failed',detail:'PC에서 hc 실행 파일을 찾을 수 없습니다.'};

@@ -117,8 +117,14 @@ async function login(req,url,env){
 
 // 메인 화면(web/dashboard.css)의 비밀번호 모달과 같은 모양.
 const ENTRY_CSS='body{margin:0;min-height:100dvh;background:radial-gradient(ellipse at 50% 0,#1d2f23 0,transparent 60%),#0c120f;color:#e5ece7;font:13px/1.5 "Pretendard","Segoe UI Variable","Segoe UI",system-ui,sans-serif;color-scheme:dark}dialog{box-sizing:border-box;width:min(340px,calc(100% - 32px));padding:18px 20px;border:1px solid #b7df8d;background:#141e18;color:#e5ece7;box-shadow:0 20px 60px #000c}dialog::backdrop{background:#050906cc;backdrop-filter:blur(2px)}h2{margin:0 0 12px;font-size:17px}input,button,.cancel{font:inherit}input{box-sizing:border-box;width:100%;padding:8px 10px;border:1px solid #3c4e42;background:#0e1511;color:#e5ece7}input:focus{outline:2px solid #b7df8d;outline-offset:0}.err{margin:8px 0 0;min-height:18px;color:#f2807a;font-size:12px}.actions{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}.actions button,.cancel{border:1px solid #3c4e42;background:none;color:#e5ece7;padding:5px 16px;cursor:pointer;text-decoration:none}.actions button{border-color:#b7df8d;background:#b7df8d;color:#17230f;font-weight:700}.cancel:focus-visible,.actions button:focus-visible{outline:2px solid #b7df8d;outline-offset:2px}';
-function projectLoginModal(target,error='',status=error?401:200){
- const name=target.split('/')[1].replace(/[-_]+/g,' ').trim().toUpperCase();
+async function projectLoginModal(target,env,error='',status=error?401:200){
+ const slug=target.split('/')[1];
+ let projectName=slug;
+ try{
+  const snapshot=await (await bucketFor(slug,env).get('snapshot'))?.json();
+  if(typeof snapshot?.project?.name==='string'&&snapshot.project.name.trim())projectName=snapshot.project.name;
+ }catch{/* The project login must remain available if the snapshot cannot be read. */}
+ const name=projectName.replace(/[-_]+/g,' ').trim().toUpperCase();
  const markup=`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>프로젝트 인증 · Herdr Monitor</title><style>${ENTRY_CSS}</style></head><body>
  <dialog open aria-labelledby="entry-title"><form method="post" action="${esc(target)}"><h2 id="entry-title">${esc(name)} 모니터링 열기</h2>
  <input id="entry-password" name="password" type="password" autocomplete="current-password" aria-label="비밀번호" placeholder="비밀번호" required autofocus>
@@ -154,12 +160,12 @@ export async function handle(req,env=process.env){
   const target=safeReturn(url.pathname);
   const entry=target!=='/'&&(req.method==='GET'||req.method==='POST');
   if(entry&&req.method==='POST'){
-   if(req.headers.get('Origin')!==url.origin)return projectLoginModal(target,'접속 출처를 확인하지 못했습니다. 이 페이지를 다시 열고 시도해 주세요.',403);
+   if(req.headers.get('Origin')!==url.origin)return await projectLoginModal(target,env,'접속 출처를 확인하지 못했습니다. 이 페이지를 다시 열고 시도해 주세요.',403);
    const form=new URLSearchParams(await req.text());
-   if(!checkPassword(form.get('password')||'',env))return projectLoginModal(target,'비밀번호가 올바르지 않습니다.');
+   if(!checkPassword(form.get('password')||'',env))return await projectLoginModal(target,env,'비밀번호가 올바르지 않습니다.');
    return loginSuccess(target,env);
   }
-  if(entry&&(!authed||!checkProjectEntry(req,target,env)))return projectLoginModal(target);
+  if(entry&&(!authed||!checkProjectEntry(req,target,env)))return await projectLoginModal(target,env);
   if(!isAgent&&!authed)return parts[1]==='api'?json({error:'signin_required'},401):Response.redirect(url.origin+'/login?returnTo=%2F',302);
   const response=await worker.fetch(req,{BUCKET:bucketFor(first,env),BRIDGE_KEY:env.BRIDGE_KEY,base,authed});
   if(!entry)return response;

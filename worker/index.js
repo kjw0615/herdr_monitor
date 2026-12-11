@@ -81,9 +81,10 @@ async function pendingCommands(bucket){
 }
 async function activeViews(bucket,projectKey){const viewers=await read(bucket,'viewers')||{};const out=new Map();for(const v of Object.values(viewers))if(v.until>Date.now()&&v.projectKey===projectKey)for(const s of v.sessions||[])out.set(fingerprint(s),s);return [...out.values()].slice(0,60)}
 const summary=s=>{const{text,transcript,captureId,...rest}=s;return {...rest,summary:String(s.summary||'').slice(-180)}};
-async function currentScreen(bucket,s,projectKey){if(s.state!=='live')return s;const newer=await read(bucket,'screens/'+fingerprint(s));if(newer?.projectKey!==projectKey)return s;const same=newer.transcript&&s.transcript&&newer.transcript.generation===s.transcript.generation,newerTime=newer.screenUpdatedAt>(s.screenUpdatedAt||0);
+function mergeScreen(s,newer,projectKey){if(!newer||newer.projectKey!==projectKey)return s;const same=newer.transcript&&s.transcript&&newer.transcript.generation===s.transcript.generation,newerTime=newer.screenUpdatedAt>(s.screenUpdatedAt||0);
  // Within one bridge generation the higher sequence is the more complete record, whatever the clocks say.
  const win=same&&newer.transcript.seq!==s.transcript.seq?newer.transcript.seq>s.transcript.seq:newerTime;return win?{...s,...newer,transcript:newer.transcript}:s}
+async function currentScreen(bucket,s,projectKey){return s.state==='live'?mergeScreen(s,await read(bucket,'screens/'+fingerprint(s)),projectKey):s}
 async function captureReceipt(bucket,id,s){if(!UUID.test(id||''))return null;const receipt=await read(bucket,'captures/'+id);return receipt?.sessionId===s.id&&receipt.createdMs===s.createdMs?receipt:null}
 async function requestScreen(bucket,b){const snapshot=await read(bucket,'snapshot'),s=snapshot?.sessions.find(s=>s.id===b.sessionId);if(!UUID.test(b.id)||!s||s.state!=='live'||Date.now()-snapshot.updatedAt>=DASHBOARD_STALE_MS)return json({error:'target_unavailable'},409);const requestedAt=Date.now();await put(bucket,'pending/'+b.id,{id:b.id,kind:'refresh',sessionId:s.id,sessionCreatedMs:s.createdMs,projectKey:snapshot.project?.key,createdAt:requestedAt,expiresAt:requestedAt+15000});return json({id:b.id,requestedAt})}
 function cleanUsage(u){const out={};for(const name of USAGE_PROVIDERS){let v=u?.[name];out[name]={source:String(v?.source||'').slice(0,120),observedAt:Number(v?.observedAt)||0,error:String(v?.error||'').slice(0,200),windows:(Array.isArray(v?.windows)?v.windows:[]).filter(w=>typeof w.remainingPercent==='number'&&Number.isFinite(w.remainingPercent)).slice(0,8).map(w=>({label:String(w.label).slice(0,80),group:name==='agy'?String(w.group||'').slice(0,80):'',remainingPercent:Math.min(100,Math.max(0,w.remainingPercent)),resetsAt:Number(w.resetsAt)||0,observedAt:Number(w.observedAt)||Number(v?.observedAt)||0}))}}return out}
@@ -147,10 +148,25 @@ export default {async fetch(req,env){try{
   return actionStatus(bucket,url.searchParams.get('id'),action);
  }
  if(p==='/api/state'&&req.method==='GET'){
-  let snapshot=await read(bucket,'snapshot');const wanted=new Set((url.searchParams.get('visible')||'').split(',').slice(0,60));
-  if(snapshot)snapshot.sessions=await Promise.all(snapshot.sessions.map(async s=>wanted.has(fingerprint(s))?currentScreen(bucket,s,snapshot.project?.key):summary(s)));
-  if(snapshot){delete snapshot.dashboardEvents;if(!authed){delete snapshot.requestFiles;delete snapshot.requestImages}}
-  const seen=Object.fromEntries(await Promise.all((snapshot?.sessions||[]).map(async s=>[fingerprint(s),(await read(bucket,'seen/'+fingerprint(s)))?.completionId||''])));
+  const snapshot=await read(bucket,'snapshot'),wanted=new Set((url.searchParams.get('visible')||'').split(',').slice(0,60));
+  const seen={};
+  if(snapshot){
+   const keys=[];
+   for(const s of snapshot.sessions){
+    const id=fingerprint(s);
+    keys.push('seen/'+id);
+    if(s.state==='live'&&wanted.has(id))keys.push('screens/'+id);
+   }
+   const values=bucket.getMany?await bucket.getMany(keys):new Map(await Promise.all(keys.map(async key=>[key,await read(bucket,key)])));
+   snapshot.sessions=snapshot.sessions.map(s=>{
+    const id=fingerprint(s);
+    seen[id]=values.get('seen/'+id)?.completionId||'';
+    if(!wanted.has(id))return summary(s);
+    return s.state==='live'?mergeScreen(s,values.get('screens/'+id),snapshot.project?.key):s;
+   });
+   delete snapshot.dashboardEvents;
+   if(!authed){delete snapshot.requestFiles;delete snapshot.requestImages}
+  }
   const value={auth:authed,roles:ROLES,snapshot,seen},version={...value,snapshot:snapshot?{...snapshot,updatedAt:0}:null};
   const etag='"'+await digest(JSON.stringify(version))+'"',extra={...headers,ETag:etag,'X-Server-Now':String(Date.now()),'X-Snapshot-At':String(snapshot?.updatedAt||0)};
   if(req.headers.get('If-None-Match')===etag)return new Response(null,{status:304,headers:extra});

@@ -302,11 +302,9 @@ body.desk .session-panel .panelhead .snap-button{display:inline-block}
 body.desk .session-panel .snap-button,body.desk .session-panel .panel-exclude{background:transparent;border-color:transparent;color:inherit;font-size:15px;padding:2px 10px}
 body.desk .session-panel .snap-button:hover{background:#7f8c8d55}
 body.desk .session-panel .panel-exclude:hover{background:#d9534f;color:#fff}
-body.desk .session-panel .panelhead .log-toggle,body.desk .session-panel .panelhead .app-view,body.desk .session-panel .panelhead .close-session,body.desk .session-panel .view-tabs{display:none}
-body.desk .session-panel.maximized .panelhead{cursor:default;touch-action:auto;flex-wrap:wrap;justify-content:flex-end}
+body.desk .session-panel:not(.maximized) .more{display:none}
+body.desk .session-panel.maximized .panelhead{cursor:default;touch-action:auto;flex-wrap:nowrap;justify-content:flex-end;overflow:visible}
 body.desk .session-panel .snap-button{order:1}body.desk .session-panel .panel-exclude{order:2}
-body.desk .session-panel.maximized .panelhead .log-toggle:not([hidden]),body.desk .session-panel.maximized .panelhead .app-view:not([hidden]),body.desk .session-panel.maximized .panelhead .close-session:not([hidden]){display:inline-block;background:var(--surface);color:var(--ink)}
-body.desk .session-panel.maximized .view-tabs{display:inline-flex;background:var(--surface);flex-shrink:0}
 body.desk .session-panel .terminalbar{display:none}
 body.desk #monitorPage #terminalGrid>.session-panel .terminal{height:0;min-height:0;flex:1 1 0;overflow-y:auto}
 body.desk #monitorPage #terminalGrid>.session-panel .terminal[hidden]{display:none}

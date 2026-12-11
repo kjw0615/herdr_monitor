@@ -27,7 +27,7 @@ const exec=promisify(execFile);
 const legacyRoles=['agent-1','agent-2','agent-3','agent-4','agent-5'];
 export {samePath};
 export function redact(s){return String(s).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').replace(/\b(?:art_v\d_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]+)\b/g,'[REDACTED]').replace(/(Bearer\s+)[A-Za-z0-9._~-]{16,}/gi,'$1[REDACTED]')}
-export function redactSession(s){if(typeof s.text==='string')s.text=redact(s.text);return s}
+export function redactSession(s){if(typeof s.text==='string')s.text=redact(s.text);if(s.statusMessage)s.statusMessage=redact(s.statusMessage);return s}
 export function validCommand(c,now=Date.now()){return c&&/^[a-f0-9-]{36}$/i.test(c.id)&&(c.sessionId||legacyRoles.includes(c.role))&&typeof c.text==='string'&&c.text.length>0&&c.text.length<=8000&&c.expiresAt>now}
 export function mailboxEntry(c,address){return entry(c,{label:c.role,name:c.role,address})}
 export const projectKey=workspace=>createHash('sha256').update(path.resolve(workspace).toLowerCase()).digest('hex').slice(0,20);
@@ -89,13 +89,14 @@ export async function runBridge(config){
   await call('/api/agent/screen',{projectKey:key,sessionId:t.id,createdMs:t.createdMs,...screen,captureId,screenUpdatedAt:Date.now()});sentHashes.set(fp,hash)};
  console.log('Bridge started for '+(config.projectName||path.basename(workspace))+'; dynamic project sessions.');
  const syncScreens=async({pollUsage=true}={})=>{
-  sessions=await discover({hcCall,workspace,visible});for(const s of sessions){redactSession(s);if(s.state==='live'&&typeof s.text==='string'&&s.text){store.addCapture(tkey(s),s.text,{observedAt:Number(s.screenUpdatedAt)||Date.now()});const r=store.render(tkey(s));if(r){s.text=r.text;s.transcript=r.transcript}}}store.prune(new Set(sessions.map(s=>store.keyOf(tkey(s)))));const alive=new Set(sessions.map(identity));for(const fp of sentHashes.keys())if(!alive.has(fp))sentHashes.delete(fp);
+  const completed=new Map(sessions.map(s=>[s.id,s.completionId]));
+  sessions=await discover({hcCall,workspace,visible,completed});for(const s of sessions){redactSession(s);if(s.state==='live'&&typeof s.text==='string'&&s.text){store.addCapture(tkey(s),s.text,{observedAt:Number(s.screenUpdatedAt)||Date.now()});const r=store.render(tkey(s));if(r){s.text=r.text;s.transcript=r.transcript}}}store.prune(new Set(sessions.map(s=>store.keyOf(tkey(s)))));const alive=new Set(sessions.map(identity));for(const fp of sentHashes.keys())if(!alive.has(fp))sentHashes.delete(fp);
   if(pollUsage){
    if(!usagePending)usagePending=collectUsage({codexPath:config.codexPath,cacheDir:config.usageDir||defaultCacheDir()})
     .then(v=>{usage=mergeUsage(usage,v)}).finally(()=>{usagePending=null});
    usage=mergeUsage(usage,{claude:await readClaudeCache(config.usageDir||defaultCacheDir())});
   }
-  const hashes=new Map();const updates=sessions.map(s=>{if(typeof s.text!=='string')return s;const fp=identity(s),hash=screenHash(s);hashes.set(fp,hash);if(sentHashes.get(fp)!==hash)return s;const {text,transcript,screenUpdatedAt,...summary}=s;return summary});
+  const hashes=new Map();const updates=sessions.map(s=>{if(typeof s.text!=='string')return s;const fp=identity(s),hash=screenHash(s);hashes.set(fp,hash);if(sentHashes.get(fp)!==hash||(s.completionId&&completed.get(s.id)!==s.completionId))return s;const {text,transcript,screenUpdatedAt,...summary}=s;return summary});
   const [fileList,requestImages]=await Promise.all([collectRequestFiles(workspace).catch(()=>undefined),collectRequestImages(workspace).catch(()=>undefined)]);
   requestFiles=fileList;
   const accepted=await call('/api/agent/sync',{sessions:updates,usage,requestFiles,requestImages});if(commandEpoch===Infinity)commandEpoch=accepted.now;if(!Number.isFinite(commandEpoch))throw Error('Server command epoch unavailable');for(const[fp,hash]of hashes)sentHashes.set(fp,hash);nextSync=Date.now()+SYNC_MS;

@@ -7,7 +7,7 @@
 //   /api/projects              cookie auth -> project list as JSON
 import {readFileSync} from 'node:fs';
 import worker from '../worker/index.js';
-import {DASHBOARD_STALE_MS,DASHBOARD_EVENT_LIMIT,dashboardStatus} from '../shared/dashboard-events.mjs';
+import {DASHBOARD_STALE_MS,DASHBOARD_EVENT_LIMIT,dashboardEventLabel,dashboardStatus} from '../shared/dashboard-events.mjs';
 import {USAGE_PROVIDERS} from '../shared/usage-state.mjs';
 import {createSupabase,projectBucket,supabaseBucket,projectPrefix} from '../lib/supabase-bucket.mjs';
 import {isAuthed,checkPassword,issueSession,sessionCookie,clearCookie,issueProjectEntry,checkProjectEntry,projectEntryCookie} from '../lib/auth.mjs';
@@ -64,12 +64,14 @@ export function dashboardData(rows,authed,now=Date.now()){
    if(file.area==='check'&&file.status==='\uB300\uAE30')attention.requests.push({...ref,category:file.category??null,name:file.name,date:file.date,title:file.title});
   }
   for(const e of snap.dashboardEvents||[]){
-   events.push({id:slug+':'+e.id,...ref,at:e.at,type:e.type,
-    ...(e.sessionLabel?{sessionLabel:e.sessionLabel,agent:e.agent,status:e.status}:{})});
+   events.push({id:slug+':'+e.id,...ref,at:e.at,type:e.type,label:dashboardEventLabel(e),
+    ...(e.sessionLabel?{sessionLabel:e.sessionLabel,agent:e.agent,status:e.status}:{}),
+    ...(e.sessionLabel&&e.summary?{summary:e.summary}:{})});
   }
   if(!project.online&&project.updatedAt){
    const at=project.updatedAt+DASHBOARD_STALE_MS;
-   events.push({id:slug+':offline:'+at,...ref,at,type:'project_offline'});
+   const event={type:'project_offline'};
+   events.push({id:slug+':offline:'+at,...ref,at,...event,label:dashboardEventLabel(event)});
   }
  }
  attention.requests.sort((a,b)=>(b.date||'').localeCompare(a.date||''));

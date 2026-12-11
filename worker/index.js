@@ -102,7 +102,9 @@ export default {async fetch(req,env){try{
    const requestImages=cleanImageMetadata(b.requestImages)??(prevSnap?.project?.key===projectKey?prevSnap.requestImages:undefined);
    const requestFiles=cleanFileMetadata(b.requestFiles)??(prevSnap?.project?.key===projectKey?prevSnap.requestFiles:undefined);
    const updatedAt=Date.now();
-   const events=dashboardEvents(prevSnap?.project?.key===projectKey?prevSnap:null,sessions,updatedAt);
+   const messages=new Map((Array.isArray(b.sessions)?b.sessions:[]).slice(0,60).filter(Boolean).map(s=>[fingerprint({id:s.id||s.address,createdMs:Number(s.createdMs)||0}),s.statusMessage]));
+   const eventSessions=sessions.map(s=>({...s,statusMessage:messages.get(fingerprint(s))}));
+   const events=dashboardEvents(prevSnap?.project?.key===projectKey?prevSnap:null,eventSessions,updatedAt);
      await put(bucket,'snapshot',{updatedAt,sessions,requestFiles,requestImages,dashboardEvents:events,usage:mergeUsage(prevSnap?.usage,cleanUsage(b.usage)),project:{name:String(b.project?.name||'workspace').slice(0,100),key:projectKey},version:2});
    const commands=await pendingCommands(bucket);
    return json({now:Date.now(),commands:commands.filter(c=>c.kind!=='refresh'),captures:commands.filter(c=>c.kind==='refresh')});

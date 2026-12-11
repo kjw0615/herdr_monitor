@@ -105,7 +105,7 @@ function drawUsage(){
   const windows=data.usage?.[key]?.windows||[];if(!windows.length)return [];
   const box=el('div','ai');box.append(el('h3','',name));
   for(const w of windows){
-   const left=Math.round(w.remainingPercent),title=[w.group,w.label].filter(Boolean).join(' ');
+   const left=Math.round(w.remainingPercent),title=key==='agy'?w.label:[w.group,w.label].filter(Boolean).join(' ');
    const row=el('div','ubar '+(left<10?'error':left<25?'blocked':'online')),bar=el('i'),amount=el('b');amount.style.width=left+'%';bar.append(amount);
    bar.setAttribute('role','img');bar.setAttribute('aria-label',name+' '+title+' '+left+'% 남음');
    const text=el('span','',title);text.title=title;row.append(text,bar,el('em','',left+'%'),el('small','',until(w.resetsAt)));box.append(row);

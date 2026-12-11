@@ -9,7 +9,7 @@ import {readFileSync} from 'node:fs';
 import worker from '../worker/index.js';
 import {DASHBOARD_STALE_MS,DASHBOARD_EVENT_LIMIT,dashboardEventLabel,dashboardStatus} from '../shared/dashboard-events.mjs';
 import {USAGE_PROVIDERS} from '../shared/usage-state.mjs';
-import {createSupabase,projectBucket,supabaseBucket,projectPrefix} from '../lib/supabase-bucket.mjs';
+import {createSupabase,deleteProjectData,projectBucket,supabaseBucket,projectPrefix} from '../lib/supabase-bucket.mjs';
 import {isAuthed,checkPassword,issueSession,sessionCookie,clearCookie,issueProjectEntry,checkProjectEntry,projectEntryCookie} from '../lib/auth.mjs';
 
 const SLUG=/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,59}$/;
@@ -133,6 +133,21 @@ async function projectLoginModal(target,env,error='',status=error?401:200){
  return html(markup,status,{'Referrer-Policy':'same-origin'});
 }
 
+async function deleteProject(req,url,slug,env){
+ if(req.method!=='POST')return json({error:'method'},405,{Allow:'POST'});
+ if(!isAuthed(req,env))return json({error:'signin_required'},401);
+ if(req.headers.get('Origin')!==url.origin)return json({error:'origin_mismatch'},403);
+ let body;
+ try{body=await req.json()}catch{return json({error:'invalid_request'},400)}
+ if(typeof body?.projectKey!=='string'||!body.projectKey.trim()||body.projectKey.length>100
+  ||typeof body.password!=='string')return json({error:'invalid_request'},400);
+ if(!checkPassword(body.password,env))return json({error:'invalid_password'},403);
+ const result=await deleteProjectData(createSupabase(env),slug,body.projectKey);
+ if(result==='missing')return json({error:'project_not_found'},404);
+ if(result==='mismatch')return json({error:'project_mismatch'},409);
+ return json({ok:true,redirectTo:'/'});
+}
+
 export async function handle(req,env=process.env){
  try{
   const url=new URL(req.url),parts=url.pathname.split('/').filter(Boolean),first=parts[0]||'';
@@ -154,6 +169,7 @@ export async function handle(req,env=process.env){
    return json({error:'not_found',hint:'use /<slug>/api/*'},404);
   }
   if(!SLUG.test(first)||RESERVED.has(first))return json({error:'not_found'},404);
+  if(url.pathname==='/'+first+'/api/project/delete')return await deleteProject(req,url,first,env);
   const base='/'+first,isAgent=parts[1]==='api'&&(parts[2]==='agent'||parts[2]==='uploads'&&parts.length===4);
   // Agent calls authenticate with X-Bridge-Key inside the worker; everything else needs the cookie session.
   const authed=isAuthed(req,env);

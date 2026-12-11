@@ -173,4 +173,5 @@ export default {async fetch(req,env){try{
   const c={...(b.attachmentIds?.length?{attachmentIds:b.attachmentIds}:{}),requestHash:await commandHash(b),expectedCreatedMs:b.expectedCreatedMs,id:b.id,role:s.role,sessionId:s.id,sessionName:s.name,sessionCreatedMs:s.createdMs,projectKey:snapshot.project?.key||'legacy',label:s.label,text:b.text.trim()||'첨부 이미지를 확인해 주세요.',createdAt:Date.now(),expiresAt:Date.now()+600000};await put(bucket,'pending/'+b.id,c);remember(bucket,b.id,{hash:c.requestHash});return json({id:b.id},201);
  }
  return json({error:'not_found'},404);
- }catch{return json({error:'요청 처리 실패. 잠시 후 다시 시도해 주세요.'},500)}}};
+ }catch(error){if(error?.code==='PT410')return json({error:'project_deleted'},410);
+ return json({error:'요청 처리 실패. 잠시 후 다시 시도해 주세요.'},500)}}};

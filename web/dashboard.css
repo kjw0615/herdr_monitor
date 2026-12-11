@@ -123,7 +123,8 @@ table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px}
 .alert strong{color:var(--c);font-size:11px;white-space:nowrap}
 .alert span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
 #log td{padding:3px 10px;border-top:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#log td:nth-child(1){width:86px;color:var(--muted)}#log td:nth-child(2){width:170px}#log td:nth-child(3){width:80px}#log td:nth-child(5){width:100px;color:var(--c)}
+#log table{width:100%;border-collapse:collapse}#log td:nth-child(1){width:86px;color:var(--muted)}#log td:nth-child(2){width:170px;max-width:170px}#log td:nth-child(3){width:80px}#log td:nth-child(4){width:80px;color:var(--muted)}#log td:nth-child(5){width:90px;color:var(--c);font-weight:700}#log td.sum{max-width:0;color:var(--muted)}
+#log.no-alerts{grid-template-columns:minmax(0,1fr)}#log.no-alerts #alerts{display:none}
 #rows tr{cursor:pointer}#rows tr.blocked,#rows tr.error{background:color-mix(in srgb,var(--c) 12%,transparent)}
 #rows tr.blocked td:first-child,#rows tr.error td:first-child{box-shadow:3px 0 0 var(--c) inset}
 #rows tr.new{animation:flash 1.4s}@keyframes flash{from{background:#b7df8d40}}
@@ -148,7 +149,7 @@ table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px}
  #stage{flex:none;height:430px}.page{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(5,auto)}
  #todoBox{flex:none}
  #log{display:block;height:auto}#alerts{border:0}#log .scroll{overflow:auto;max-height:300px}
- #log td:nth-child(1){width:74px}#log td:nth-child(2){width:auto}#log td:nth-child(3),#log td:nth-child(4){display:none}#log td:nth-child(5){width:88px}
+ #log table,#log tbody{display:block}#rows tr{display:grid;grid-template-columns:74px minmax(0,1fr) auto}#log td:nth-child(1),#log td:nth-child(5){width:auto}#log td:nth-child(2){width:auto;max-width:none}#log td:nth-child(3),#log td:nth-child(4){display:none}#log td.sum{grid-column:2/-1;max-width:none;border-top:0;padding-top:0}#log td.sum:empty{display:none}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
 /* 카드 끌어 넘기기와 쪽 버튼 */

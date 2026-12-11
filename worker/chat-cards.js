@@ -2,7 +2,8 @@
 // 원문은 건드리지 않고 화면 표시만 바꾼다. parseChat/renderChatInto 는 서로·바깥 변수를 참조하지 않아
 // 함수 본문 그대로 페이지 스크립트에 넣을 수 있다(CHAT_SCRIPT).
 
-export function parseChat(rawLines){
+export function parseChat(rawLines,agent){
+ const codex=agent==='codex';
  const SEP='── 화면 갱신 ──';
  const ANSI=/\x1b\[[0-?]*[ -/]*[@-~]/g;
  const norm=s=>String(s).replace(/\s+/g,' ').trim();
@@ -13,7 +14,8 @@ export function parseChat(rawLines){
   ||/^\s*(?:(?:⎿|●)\s+)?Running\s+\d+\s+[A-Za-z ]{1,30}(…|\.\.\.)(\s*\(.*\))?\s*$/.test(l)   // 진행중: Running 1 shell command…
   ||/^\s*⎿\s+(Running|Waiting|Working|Thinking)\b[^\n]{0,60}(…|\.\.\.)(\s*\(.*\))?\s*$/.test(l)
   ||/^\s*(⎿|└)\s+Tip:/.test(l)||/^\s*●\s*\[\d{1,2}:\d{2}:\d{2}\]/.test(l)
-  ||/^\s*[\w.\- ]+\s(low|medium|high|xhigh)\s*·\s/.test(l)||/\bauto\s*·\s.*\b(low|medium|high)\b/.test(l);
+  ||/^\s*[\w.\- ]+\s(low|medium|high|xhigh)\s*·\s/.test(l)||/\bauto\s*·\s.*\b(low|medium|high)\b/.test(l)
+  ||(codex&&/^\s*(?:>_ OpenAI Codex \(v|(?:[•●]\s+)?Working \([^)]*esc to interrupt|(?:▸\s+)?Worked for \d|\d+(?:h|m)\s+\d+% left\s+·|weekly \d+% left\s+·|[▸▾]\s+\d+ tool calls?\s+·\s+Running\b)/.test(l));
  const toolish=t=>/\s·\s\d+(\.\d+)?s$/.test(t)||/^(Ran|Explored|Edited|Edit|Wrote|Write|Searched|Listed|Called|Waited|Updated|Monitor|Bash|PowerShell)\b/.test(t)||/^[A-Za-z][\w.:-]*\(/.test(t);
  const isSys=t=>/^(Scheduled \d+ (timer|task)s?|Ran \d+ [A-Za-z ]{1,30}$|Working \(.*(esc to interrupt|\d+[smh])|Workingb.*\d+ background terminals? running|\d+ background terminals? running|Waiting for background terminal)/.test(t);
  const REQ=/^── Session Desk 요청 /;
@@ -23,8 +25,9 @@ export function parseChat(rawLines){
   const first=clean.findIndex(l=>l.trim());
   if(first>=0&&REQ.test(clean[first])){
    const body=clean.slice(first+1).filter(l=>!isNote(l)).join('\n').trim();
-   return body?[{kind:'user',via:'모니터 요청',head:'',text:body}]:[];
+   return body?[{kind:'user',via:'모니터 요청',head:'',text:body,...(codex?{pending:true}:{})}]:[];
   }
+  const banner=codex&&clean.findIndex(l=>/^\s*>_ OpenAI Codex \(v/.test(l));
   const msgs=[];let cur=null,blank=false;
   // 맨 아래 입력창의 제출 전 초안: 마지막 프롬프트 줄이고 그 뒤에 AI 출력(●/⎿)이 없으면 카드로 만들지 않는다.
   const PROMPT=/^(?:❯|›|>)(?:\s|$)/;
@@ -37,7 +40,7 @@ export function parseChat(rawLines){
    idx++;
    if(isNote(l))continue;
    if(isRule(l)){cur=null;blank=false;draft=false;continue}
-   if(isNoise(l))continue;
+   if(isNoise(l)||(codex&&banner>=0&&idx>banner&&idx<=banner+2&&/^\s{2,}(?:[~./\\]|[A-Za-z]:[\\/]|permissions:)/.test(l)))continue;
    if(draft)continue;
    if(!l.trim()){if(cur)blank=true;continue}
    let m;
@@ -52,6 +55,7 @@ export function parseChat(rawLines){
     else start('user',text);
     continue;
    }
+   if(codex&&(m=l.match(/^\s*[▸▾]\s+((?:Ran|Explored|Edited|Searched|Called)\b.*)$/))){start('tool',m[1]);continue}
    if((m=l.match(/^[●•]\s+(.*)$/))){
     const text=m[1].replace(/\s*\(ctrl\+o to expand\)\s*$/,'');
     start(toolish(text)?'tool':'ai',text);
@@ -90,23 +94,26 @@ export function parseChat(rawLines){
  for(const bm of blocks.map(parseBlock)){
   bm.forEach(m=>{m.key=keyOf(m)});
   if(!bm.length)continue;
+  if(codex&&bm[0].pending){out.push(...bm);continue}
 
   // Match exact text first. A partial match must be next to a confirmed exact match.
   const matches=new Map();
   const exactPositions=new Map();
   const lower=Math.max(0,out.length-120);
-  const exact=(old,card)=>same(old,card)&&old.key===card.key;
+  const exact=(old,card)=>!old.pending&&same(old,card)&&old.key===card.key;
   const hasContext=(j,i)=>{
    if(bm[j].key.length>=40)return true;
    if(exactPositions.get(j+1)===i+1)return true;
    if(j===0)return i>=out.length-3;
    return out.slice(Math.max(0,i-3),i).some(m=>exact(m,bm[j-1]));
   };
+  let ceiling=out.length;
   for(let j=bm.length-1;j>=0;j--){
-   for(let i=out.length-1;i>=lower;i--){
+   for(let i=(codex?ceiling:out.length)-1;i>=lower;i--){
     if(matches.has(i)||!exact(out[i],bm[j])||!hasContext(j,i))continue;
     matches.set(i,j);
     exactPositions.set(j,i);
+    if(codex)ceiling=i;
     break;
    }
   }
@@ -115,13 +122,42 @@ export function parseChat(rawLines){
    const prev=exactPositions.get(j-1),next=exactPositions.get(j+1);
    if(prev===undefined&&next===undefined)continue;
    const i=prev===undefined?next-1:prev+1;
-   if(i<lower||i>=out.length||matches.has(i)||(next!==undefined&&next!==i+1))continue;
+   if(i<lower||i>=out.length||matches.has(i)||out[i].pending||(next!==undefined&&next!==i+1))continue;
    if(same(out[i],bm[j])&&related(out[i].key,bm[j].key))matches.set(i,j);
+  }
+  const consumed=new Set();
+  if(codex){
+   // A request block may survive after the capture that preceded it was evicted.
+   // Reconcile it with an unmatched terminal prompt at that prompt's position.
+   const matchedCards=new Set(matches.values());
+   const lastAnchor=Math.max(-1,...matchedCards);
+   let nextRequest=0;
+   for(let j=lastAnchor+1;j<bm.length;j++){
+    if(bm[j].kind!=='user')continue;
+    const i=out.findIndex((m,k)=>k>=nextRequest&&m.pending&&m.key===bm[j].key);
+    if(i<0)continue;
+    bm[j].via=out[i].via;
+    consumed.add(i);
+    nextRequest=i+1;
+   }
+
+   // When Codex collapses its work log, the last answer replaces its partial
+   // text. Match that expansion only within an already matched turn.
+   const j=bm.length-1;
+   const turn=bm.findLastIndex(m=>m.kind==='user'||m.kind==='hc');
+   const oldTurn=exactPositions.get(turn);
+   if(bm[j].kind==='ai'&&!matchedCards.has(j)&&oldTurn!==undefined
+      &&!out.slice(oldTurn+1).some(m=>m.kind==='user'||m.kind==='hc')){
+    const i=out.findLastIndex(m=>m.kind==='ai');
+    const latestAnchor=Math.max(-1,...matches.keys());
+    if(i>latestAnchor&&Math.min(out[i].key.length,bm[j].key.length)>=8
+      &&(bm[j].key.startsWith(out[i].key)||out[i].key.startsWith(bm[j].key)))matches.set(i,j);
+   }
   }
   // 입력 중 초안이 자라는 경우: 기록 끝의 사용자 카드가 새 캡처 끝 사용자 카드의 앞부분/연장이면 교체한다.
   const lastOld=out[out.length-1],lastNew=bm[bm.length-1];
-  if(lastOld&&lastNew&&lastOld.kind==='user'&&lastNew.kind==='user'&&lastOld.key!==lastNew.key&&(lastNew.key.startsWith(lastOld.key)||lastOld.key.startsWith(lastNew.key))&&!matches.has(out.length-1))out.pop();
-  if(!matches.size){out.push(...bm);continue}
+  if(!codex&&lastOld&&lastNew&&lastOld.kind==='user'&&lastNew.kind==='user'&&lastOld.key!==lastNew.key&&(lastNew.key.startsWith(lastOld.key)||lastOld.key.startsWith(lastNew.key))&&!matches.has(out.length-1))out.pop();
+  if(!matches.size){out=out.filter((_,i)=>!consumed.has(i)).concat(bm);continue}
 
   // An ordered match ending inside the previous history can be a scrolled or
   // shortened capture. Keep the known cards after it in their original order.
@@ -132,16 +168,18 @@ export function parseChat(rawLines){
    if(j<lastMatch)ordered=false;
    if(j>lastMatch){lastMatch=j;lastPosition=i}
    if(out[i].key.length>bm[j].key.length)bm[j]=out[i];
+   else if(codex&&out[i].via)bm[j].via=out[i].via;
   }
   const historyEnd=ordered&&lastMatch===bm.length-1?lastPosition+1:out.length;
-  let tail=out.slice(historyEnd);
+  let tail=out.slice(historyEnd).filter((_,i)=>!consumed.has(historyEnd+i));
   // 사라진 초안 정리: 새 캡처 맨 아래가 알려진 카드로 끝나는데 기록 끝에 응답 없이 남은 사용자 카드 하나는 초안으로 보고 지운다.
-  if(ordered&&lastMatch===bm.length-1&&tail.length===1&&tail[0].kind==='user'&&!matches.has(out.length-1))tail=[];
+  if(!codex&&ordered&&lastMatch===bm.length-1&&tail.length===1&&tail[0].kind==='user'&&!matches.has(out.length-1))tail=[];
 
   // Keep older-only cards before their next surviving neighbor.
   const history=bm.map(()=>[]);
   let before=Math.min(lastMatch+1,bm.length-1);
   for(let i=historyEnd-1;i>=0;i--){
+   if(consumed.has(i))continue;
    if(matches.has(i))before=Math.min(before,matches.get(i));
    else history[before].push(out[i]);
   }

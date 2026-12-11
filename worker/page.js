@@ -234,7 +234,7 @@ function viewTabs(panel){const w=document.createElement('span');w.className='vie
 function setView(v){if(panelView===v)return;panelView=v;try{localStorage.setItem('session-desk:view',v)}catch{}render()}
 function paintChat(panel,s){const c=panel.querySelector('.chatview'),texts=sourceLines(s).map(l=>l.t),sig=texts.join('\n');
  if(panel._chatSig===sig)return;
- const top=c.scrollTop||0,stick=panel._chatSig!==undefined&&atBottom(c);renderChatInto(c,panel,parseChat(texts),s.label);panel._chatSig=sig;
+ const top=c.scrollTop||0,stick=panel._chatSig!==undefined&&atBottom(c);renderChatInto(c,panel,parseChat(texts,s.agent),s.label);panel._chatSig=sig;
  setScroll(c,stick?c.scrollHeight:top)}
 // 패널을 처음 열거나 대화/원문 보기를 처음 볼 때 최신(맨 아래)으로 간다. 이후 갱신은 맨 아래를 보고 있을 때만 따라간다.
 function scrollOnce(panel,s){const flag=panelView==='chat'?'_chatPlaced':'_rawPlaced',sc=activeScroller(panel);if(panel[flag]||!sc.clientHeight||!sourceLines(s).length)return;sc.scrollTop=sc.scrollHeight;panel[flag]=true}

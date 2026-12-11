@@ -11,6 +11,8 @@ export async function launchSession({request,workspace,hcCall}){
  if(!options)return {status:'failed',detail:'세션 생성 옵션이 올바르지 않습니다.'};
  const [program,...fullAccessFlags]=launch[options.agent];
  const argv=[program,...(options.fullAccess?fullAccessFlags:[])];
+ // The shared Codex daemon can show the same thread in independent Herdr terminals.
+ if(options.agent==='codex')argv.push('--no-daemon','--cd',workspace);
  if(options.model)argv.push('--model',options.model);
  let result;
  try{

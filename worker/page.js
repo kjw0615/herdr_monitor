@@ -283,7 +283,7 @@ let orderProject='',orderList=[],orderStored=false,orderMiss=new Map(),orderCoun
 // 순서는 바꾸는 즉시 저장하고, 직전 상태는 '되돌리기' 한 번을 위해서만 들고 있는다. 편집 모드는 이름 변경·세션 추가용이다.
 let orderFocusLost=false,editing=false,editNote='',orderUndo=null,toastTimer=0,drag=null,menuIdent='';
 const ORDER_MSG={read:'저장된 순서를 읽지 못해 기본 순서로 표시합니다.',save:'이 브라우저에 순서를 저장하지 못했습니다. 지금 화면에는 적용되지만 새로고침하면 이전 순서로 돌아갈 수 있습니다.',remove:'저장된 순서를 지우지 못했습니다. 지금은 기본 순서지만 새로고침하면 이전 순서가 다시 나타날 수 있습니다.'};
-const EDIT_HINT='편집 중 · 이름 변경과 순서 변경은 바로 적용됩니다. 세션 선택과 입력은 잠시 꺼집니다.';
+const EDIT_HINT='';
 const identOf=s=>s.id+':'+(Number(s.createdMs)||0);
 function orderLoad(pk){orderStored=false;let raw=null;
  try{raw=localStorage.getItem(ORDER_KEY+pk)}catch{orderErr='read';return[]}

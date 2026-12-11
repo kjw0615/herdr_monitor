@@ -113,12 +113,14 @@ async function login(req,url,env){
  return loginSuccess(target,env);
 }
 
+// 메인 화면(web/dashboard.css)의 비밀번호 모달과 같은 모양.
+const ENTRY_CSS='body{margin:0;min-height:100dvh;background:radial-gradient(ellipse at 50% 0,#1d2f23 0,transparent 60%),#0c120f;color:#e5ece7;font:13px/1.5 "Pretendard","Segoe UI Variable","Segoe UI",system-ui,sans-serif;color-scheme:dark}dialog{box-sizing:border-box;width:min(340px,calc(100% - 32px));padding:18px 20px;border:1px solid #b7df8d;background:#141e18;color:#e5ece7;box-shadow:0 20px 60px #000c}dialog::backdrop{background:#050906cc;backdrop-filter:blur(2px)}h2{margin:0 0 12px;font-size:17px}input,button,.cancel{font:inherit}input{box-sizing:border-box;width:100%;padding:8px 10px;border:1px solid #3c4e42;background:#0e1511;color:#e5ece7}input:focus{outline:2px solid #b7df8d;outline-offset:0}.err{margin:8px 0 0;min-height:18px;color:#f2807a;font-size:12px}.actions{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}.actions button,.cancel{border:1px solid #3c4e42;background:none;color:#e5ece7;padding:5px 16px;cursor:pointer;text-decoration:none}.actions button{border-color:#b7df8d;background:#b7df8d;color:#17230f;font-weight:700}.cancel:focus-visible,.actions button:focus-visible{outline:2px solid #b7df8d;outline-offset:2px}';
 function projectLoginModal(target,error='',status=error?401:200){
- const styles=PAGE_CSS+'dialog{box-sizing:border-box;width:min(420px,calc(100% - 32px));border:1px solid #ccd4cc;border-radius:16px;padding:24px;color:inherit;background:#fff}dialog::backdrop{background:#17241cb3}dialog label{display:block;margin:12px 0 4px}dialog input,dialog button{box-sizing:border-box;width:100%}dialog button{margin-top:12px}dialog a{color:inherit}@media(prefers-color-scheme:dark){dialog{background:#1c241f;border-color:#3a493f}}';
- const markup=`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>프로젝트 인증 · Herdr Monitor</title><style>${styles}</style></head><body>
- <dialog open aria-labelledby="entry-title"><h1 id="entry-title">프로젝트 모니터링</h1><form method="post" action="${esc(target)}">
- <label for="entry-password">관리자 비밀번호</label><input id="entry-password" name="password" type="password" autocomplete="current-password" required autofocus>
- ${error?`<p class="err" role="alert">${esc(error)}</p>`:''}<button type="submit">입장</button></form><p><a href="/">메인 화면으로</a></p></dialog>
+ const name=target.split('/')[1].replace(/[-_]+/g,' ').trim().toUpperCase();
+ const markup=`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>프로젝트 인증 · Herdr Monitor</title><style>${ENTRY_CSS}</style></head><body>
+ <dialog open aria-labelledby="entry-title"><form method="post" action="${esc(target)}"><h2 id="entry-title">${esc(name)} 모니터링 열기</h2>
+ <input id="entry-password" name="password" type="password" autocomplete="current-password" aria-label="비밀번호" placeholder="비밀번호" required autofocus>
+ <p class="err" role="alert">${esc(error)}</p><div class="actions"><a class="cancel" href="/">취소</a><button type="submit">확인</button></div></form></dialog>
  <script>const modal=document.querySelector('dialog');if(typeof modal.showModal==='function'){modal.close();modal.showModal();modal.addEventListener('cancel',event=>{event.preventDefault();location.assign('/')})}</script></body></html>`;
  return html(markup,status,{'Referrer-Policy':'same-origin'});
 }

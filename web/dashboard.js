@@ -282,19 +282,19 @@ function eventText(e){
 }
 function drawLog(){
  $('log').classList.toggle('locked-log',!data.auth);
- if(!data.auth){fill($('alerts'),[locked()]);$('rows').replaceChildren();return}
+ if(!data.auth){$('log').classList.remove('no-alerts');fill($('alerts'),[locked()]);$('rows').replaceChildren();return}
  const {errors,waiting}=data.attention,urgent=errors[0]?['error','오류',errors[0]]:waiting[0]?['blocked','승인 대기',waiting[0]]:null;
- const done=data.events.find(e=>e.type==='session_completed');
  const alert=(color,kind,slug,text)=>{const b=el('button','alert '+color);b.type='button';b.dataset.key=kind;b.append(el('strong','',kind),el('span','',text));b.title=text;b.onclick=()=>find(slug)&&select(slug,false);return b};
  const alerts=[];
  if(urgent)alerts.push(alert(urgent[0],urgent[1],urgent[2].projectSlug,urgent[2].projectName+' · '+urgent[2].label));
- if(done)alerts.push(alert('done','최근 완료',done.projectSlug,done.projectName+' · '+done.sessionLabel));
- fill($('alerts'),alerts.length?alerts:[el('p','empty','알림이 없습니다.')]);
+ // 급한 일이 없으면 알림 칸을 접고 로그를 넓게 쓴다.
+ $('log').classList.toggle('no-alerts',!alerts.length);
+ fill($('alerts'),alerts);
  $('rows').replaceChildren(...data.events.map(e=>{
   const [who,what,color]=eventText(e),row=el('tr',color);
   const day=new Date(e.at).toDateString()===new Date().toDateString()?'':new Date(e.at).toLocaleDateString('ko-KR',{month:'numeric',day:'numeric'})+' ';
   for(const v of [day+clock(e.at),e.projectName,who,e.agent||'',what])row.append(el('td','',v));
-  if(e.summary)row.lastElementChild.append(el('small','',' · '+e.summary));
+  const summary=el('td','sum',e.summary||'');if(e.summary)summary.title=e.summary;row.append(summary);
   row.onclick=()=>find(e.projectSlug)&&select(e.projectSlug,false);return row;
  }));
 }

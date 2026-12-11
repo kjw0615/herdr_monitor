@@ -36,7 +36,7 @@ function locked(){
 // ---- 비밀번호 모달 ----
 let returnTo='/';
 function askPassword(target){
- returnTo=target;$('authTitle').textContent=target==='/'?'로그인':(find(target.slice(1))?.name||target.slice(1))+' 모니터링 열기';
+ returnTo=target;$('authTitle').textContent=target==='/'?'로그인':(find(target.slice(1))?.name||target.slice(1).replace(/[-_]+/g,' ').toUpperCase())+' 모니터링 열기';
  $('password').value='';$('authError').textContent='';$('authOk').disabled=false;
  if(!$('auth').open)$('auth').showModal();
  $('password').focus();
@@ -306,12 +306,20 @@ function draw(){drawBadges();drawHub();drawMatrix();drawPick();drawTodo();drawUs
 
 // ---- 데이터 읽기 ----
 let loading=null,loaded=false;
+// 표시용 이름(모니터링 사이드바와 동일): default_settings -> DEFAULT SETTINGS. 받은 직후 한 번만 바꾼다.
+const projectTitle=name=>String(name||'').replace(/[-_]+/g,' ').trim().toUpperCase();
+function titled(next){
+ for(const p of next.projects)p.name=projectTitle(p.name||p.slug);
+ for(const list of [next.events,...Object.values(next.attention||{})])
+  for(const x of Array.isArray(list)?list:[])if(x.projectName||x.projectSlug)x.projectName=projectTitle(x.projectName||x.projectSlug);
+ return next;
+}
 function refresh(){
  return loading||=(async()=>{
   try{
    const res=await fetch('/api/dashboard',{cache:'no-store'});if(!res.ok)throw Error(res.status);
    const next=await res.json();if(!Array.isArray(next.projects))throw Error('format');
-   data=next;failed=false;if(!data.auth&&filter==='reviews')filter='';
+   data=titled(next);failed=false;if(!data.auth&&filter==='reviews')filter='';
    reconcile();
    // 처음 읽었을 때는 확인이 가장 급한 프로젝트를 정면에 둔다.
    if(!loaded){

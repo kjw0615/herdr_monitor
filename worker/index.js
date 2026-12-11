@@ -2,7 +2,7 @@ import {IMAGE_LIMIT,cleanImageMetadata} from '../shared/chat-image.mjs';
 import {downloadImage,uploadImage,uploadsReady,validAttachments} from './uploads.mjs';
 import {DASHBOARD_STALE_MS,SYNC_REFRESH,dashboardEvents} from '../shared/dashboard-events.mjs';
 import {cleanFileMetadata} from '../shared/request-files.mjs';
-import {LOCAL_TERMINAL,SESSION_ACTIONS,SESSION_CREATE,SESSION_KINDS,SESSION_MODELS,UUID_V4 as UUID,terminalOptions,sessionOptions} from '../shared/session-create.mjs';
+import {LOCAL_TERMINAL,SESSION_ACTIONS,SESSION_CREATE,SESSION_KINDS,SESSION_MODELS,SESSION_RENAME,UUID_V4 as UUID,terminalOptions,sessionOptions,renameOptions} from '../shared/session-create.mjs';
 import { HTML as RAW_HTML } from './page.js';
 import {readFileSync} from 'node:fs';
 import {mergeUsage,USAGE_PROVIDERS,USAGE_REFRESH} from '../shared/usage-state.mjs';
@@ -44,7 +44,7 @@ function remember(bucket,id,value){const m=receipts(bucket);m.delete(id);m.set(i
 async function digest(value){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));return [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 const commandHash=c=>digest(JSON.stringify([c.sessionId||c.role,String(c.text).trim(),...(c.expectedCreatedMs===undefined?[]:[c.expectedCreatedMs]),...(c.attachmentIds?.length?[c.attachmentIds]:[])]));
 async function queueAction(bucket,b,snapshot,kind){
- const options=(kind===USAGE_REFRESH||kind===SYNC_REFRESH)?{}:kind===SESSION_CREATE?sessionOptions(b):terminalOptions(b);
+ const options=(kind===USAGE_REFRESH||kind===SYNC_REFRESH)?{}:kind===SESSION_CREATE?sessionOptions(b):kind===SESSION_RENAME?renameOptions(b):terminalOptions(b);
  if(typeof b?.id!=='string'||!UUID.test(b.id)||!options)return json({error:'요청 옵션을 확인해 주세요.'},400);
  if(!snapshot?.project?.key||b.projectKey!==snapshot.project.key)return json({error:'프로젝트 연결이 변경되었습니다.'},409);
  const hash=await digest(JSON.stringify([kind,b.projectKey,options]));
@@ -66,7 +66,14 @@ async function queueAction(bucket,b,snapshot,kind){
 async function actionStatus(bucket,id,kind){
  if(typeof id!=='string'||!UUID.test(id))return json({error:'invalid_id'},400);
  const pending=await read(bucket,'pending/'+id);
- if(pending?.kind===kind&&pending.expiresAt>Date.now())return json({id,...(pending.ack||{status:'pending'})});
+ if(pending?.kind===kind&&pending.expiresAt>Date.now()){
+  if(kind===SESSION_RENAME){
+   const snapshot=await read(bucket,'snapshot');
+   if(!renameOptions(pending)||snapshot?.project?.key!==pending.projectKey)
+    return json({error:'프로젝트 연결 또는 대상 세션이 변경되었습니다.'},409);
+  }
+  return json({id,...(pending.ack||{status:'pending'})});
+ }
  return json({error:'not_found'},404);
 }
 async function pendingCommands(bucket){
@@ -115,7 +122,9 @@ export default {async fetch(req,env){try{
     if(!pending.ack){
      const terminal=typeof b.terminal==='string'&&LOCAL_TERMINAL.test(b.terminal)?b.terminal:undefined;
      const at=Date.now(),ack={status:b.status,at,detail:String(b.detail||'').slice(0,600),terminal};
-     await put(bucket,'pending/'+b.id,{id:b.id,kind:pending.kind,projectKey:pending.projectKey,requestHash:pending.requestHash,expiresAt:at+600000,ack});
+     const rename=pending.kind===SESSION_RENAME?renameOptions(pending):null;
+     if(rename&&b.status==='accepted')ack.displayName=rename.displayName;
+     await put(bucket,'pending/'+b.id,{id:b.id,kind:pending.kind,projectKey:pending.projectKey,requestHash:pending.requestHash,expiresAt:at+600000,ack,...rename});
     }
     return json({ok:true});
    }
@@ -132,7 +141,11 @@ export default {async fetch(req,env){try{
  if(p==='/api/screen'&&req.method==='GET'){const snapshot=await read(bucket,'snapshot'),s=snapshot?.sessions.find(s=>s.id===url.searchParams.get('sessionId'));if(!s)return json({error:'unknown_target'},404);const commandId=url.searchParams.get('commandId'),[session,ack]=await Promise.all([currentScreen(bucket,s,snapshot.project?.key),UUID.test(commandId||'')?receipts(bucket).get(commandId)?.ack||null:null]);return json({session,updatedAt:snapshot.updatedAt,ack,receipt:await captureReceipt(bucket,url.searchParams.get('captureId'),s),now:Date.now()})}
  if(p==='/api/sessions/models'&&req.method==='GET')return json({models:SESSION_MODELS});
  const action=p==='/api/sync/refresh'?SYNC_REFRESH:p==='/api/usage/refresh'?USAGE_REFRESH:SESSION_ACTIONS.get(p);
- if(action&&req.method==='GET')return actionStatus(bucket,url.searchParams.get('id'),action);
+ if(action&&req.method==='GET'){
+  const origin=req.headers.get('Origin');
+  if(action===SESSION_RENAME&&((origin!==null&&origin!==url.origin)||req.headers.get('Sec-Fetch-Site')==='cross-site'))return json({error:'origin'},403);
+  return actionStatus(bucket,url.searchParams.get('id'),action);
+ }
  if(p==='/api/state'&&req.method==='GET'){
   let snapshot=await read(bucket,'snapshot');const wanted=new Set((url.searchParams.get('visible')||'').split(',').slice(0,60));
   if(snapshot)snapshot.sessions=await Promise.all(snapshot.sessions.map(async s=>wanted.has(fingerprint(s))?currentScreen(bucket,s,snapshot.project?.key):summary(s)));

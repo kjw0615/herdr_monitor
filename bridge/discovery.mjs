@@ -19,7 +19,7 @@ export function matchesSession(g,target,workspace){
  return g.state==='live'&&!isAttachWrapper(g)&&samePath(g.cwd,workspace)&&(g.name||target.id)===target.name
   &&(Number(g.created_ms)||0)===target.createdMs&&sessionAgent(g)===target.agent;
 }
-export async function discover({hcCall,workspace,visible=null}){
+export async function discover({hcCall,workspace,visible=null,completed=new Map()}){
  const ls=JSON.parse(await hcCall(['ls','--json'])),out=[];
  for(const t of ls.terminals||[]){
   if(t.state!=='live'||!samePath(t.cwd,workspace))continue;
@@ -27,9 +27,11 @@ export async function discover({hcCall,workspace,visible=null}){
   const agent=sessionAgent(g,t.agent);
   if(!agent||isAttachWrapper(g)||!samePath(g.cwd,workspace)||g.state!=='live')continue;
   const wanted=visible===null||visible.has(t.address+':'+Number(g.created_ms||0));
-  let text='';if(wanted)try{text=(await readLatestScreen({hcCall,address:t.address,agent,status:g.status?.state})).text||''}catch{text='최근 출력을 읽지 못했습니다.'}
+  const {completionId:reportedCompletion}=activityState(g,'',agent);
+  const capture=wanted||Boolean(reportedCompletion&&completed.get(t.address)!==reportedCompletion);
+  let text='';if(capture)try{text=(await readLatestScreen({hcCall,address:t.address,agent,status:g.status?.state,followTerminal:wanted})).text||''}catch{text='최근 출력을 읽지 못했습니다.'}
   const {status,completionId}=activityState(g,text,agent);
-  out.push({id:t.address,address:t.address,name:g.name||t.address,role:g.name||t.address,label:g.labels?.['display-name']||AGENT_LABELS[agent]||g.name||t.address,agent,createdMs:Number(g.created_ms)||0,state:g.state,status,completionId,turn:Number(g.turn)||0,cols:Number(g.cols)||0,...(wanted?{text,screenUpdatedAt:Date.now()}:{})});
+  out.push({id:t.address,address:t.address,name:g.name||t.address,role:g.name||t.address,label:g.labels?.['display-name']||AGENT_LABELS[agent]||g.name||t.address,agent,createdMs:Number(g.created_ms)||0,state:g.state,status,statusMessage:typeof g.status?.msg==='string'?g.status.msg.slice(0,1000):'',completionId,turn:Number(g.turn)||0,cols:Number(g.cols)||0,...(capture?{text,screenUpdatedAt:Date.now()}:{})});
  }
  return out.slice(0,60);
 }

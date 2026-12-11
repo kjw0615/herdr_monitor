@@ -276,13 +276,9 @@ function drawTodo(){
 
 // ---- 이벤트 로그 ----
 function eventText(e){
- if(e.type==='project_offline')return ['','PC 연결 끊김','offline'];
- if(e.type==='project_reconnected')return ['','PC 다시 연결','working'];
- const who=e.sessionLabel||'';
- if(e.type==='session_added')return [who,'세션 추가 · '+label(e.status),cls(e.status)];
- if(e.type==='session_removed')return [who,'세션 종료','idle'];
- if(e.type==='session_completed')return [who,'작업 완료','done'];
- return [who,label(e.status),cls(e.status)];
+ const color=e.type==='project_offline'?'offline':e.type==='project_reconnected'?'working':
+  e.type==='session_removed'?'idle':cls(e.status);
+ return [e.sessionLabel||'',e.label,color];
 }
 function drawLog(){
  $('log').classList.toggle('locked-log',!data.auth);
@@ -298,6 +294,7 @@ function drawLog(){
   const [who,what,color]=eventText(e),row=el('tr',color);
   const day=new Date(e.at).toDateString()===new Date().toDateString()?'':new Date(e.at).toLocaleDateString('ko-KR',{month:'numeric',day:'numeric'})+' ';
   for(const v of [day+clock(e.at),e.projectName,who,e.agent||'',what])row.append(el('td','',v));
+  if(e.summary)row.lastElementChild.append(el('small','',' · '+e.summary));
   row.onclick=()=>find(e.projectSlug)&&select(e.projectSlug,false);return row;
  }));
 }

@@ -154,7 +154,7 @@ export async function runBridge(config){
      recent.set(c.id,uncertain);
      if(Number.isFinite(c.createdAt)&&c.createdAt>=commandEpoch){
       const target=sessions.find(s=>s.id===c.terminal&&s.createdMs===c.createdMs);
-      const result=c.kind===SESSION_CREATE?await launchSession({request:c,workspace,hcCall})
+      const result=c.kind===SESSION_CREATE?await launchSession({request:c,workspace,hcCall,appCall})
        :c.kind===SESSION_OPEN_APP?await openSessionInApp({request:c,target,workspace,appCall,hcCall})
        :await closeSession({request:c,target,workspace,hcCall});
       recent.set(c.id,{...result,at:Date.now()});

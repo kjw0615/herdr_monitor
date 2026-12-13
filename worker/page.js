@@ -561,7 +561,7 @@ $('deleteForm').onsubmit=async e=>{e.preventDefault();$('deleteOk').disabled=tru
   $('deleteOk').disabled=false;$('deletePassword').select();
  }catch{$('deleteError').textContent='서버에 연결하지 못했습니다.';$('deleteOk').disabled=false}};
 var attach=chatAttach();var desk=windowDesk();
-render();refresh().then(()=>queueView());setInterval(()=>{syncView(true).catch(()=>{});refresh()},10000);setInterval(()=>{if(Date.now()<quickRefreshUntil&&!document.hidden)refreshTarget()},500);document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(polling)refreshAgain=true;else refresh()}queueView()});
+render();refresh().then(()=>queueView());let pollTimer=0;const pollTick=()=>{syncView(true).catch(()=>{});refresh()},pollStop=()=>{clearInterval(pollTimer);pollTimer=0},pollStart=()=>{pollStop();if(!document.hidden)pollTimer=setInterval(pollTick,30000)};pollStart();setInterval(()=>{if(Date.now()<quickRefreshUntil&&!document.hidden)refreshTarget()},500);document.addEventListener('visibilitychange',()=>{if(document.hidden){pollStop();return}if(polling)refreshAgain=true;else refresh();pollStart();queueView()});
 ${CHAT_SCRIPT}
 ${BANNER_SCRIPT}
 ${DESK_SCRIPT}

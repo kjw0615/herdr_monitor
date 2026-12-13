@@ -7,7 +7,7 @@ const STATUS={working:['working','작업 중'],starting:['working','시작 중']
 const cls=status=>(STATUS[status]||STATUS.idle)[0],label=status=>(STATUS[status]||STATUS.idle)[1];
 const COLUMNS=[['working','작업'],['blocked','승인'],['error','오류'],['done','완료'],['idle','대기']];
 const PROVIDERS=[['claude','클로드'],['codex','코덱스'],['agy','안티그래비티']];
-const SIZE=72,H=18,GAP=5,MAX_FLOORS=8,RX=390,RY=440,FRONT=90,HOLD=8000,AUTO=11/1000,FRICTION=900,PER_PAGE=10,POLL=10000,DOUBLE=450;
+const SIZE=72,H=18,GAP=5,MAX_FLOORS=8,RX=390,RY=440,FRONT=90,HOLD=8000,AUTO=11/1000,FRICTION=900,PER_PAGE=10,POLL=30000,DOUBLE=450;
 const calm=matchMedia('(prefers-reduced-motion: reduce)');
 let data={auth:false,projects:[]},filter='',pinned='',hover='',page=0,failed=false;
 let yaw=90,pitch=70,zoom=1,target=null,holdUntil=0,spin=0,drag=null,dragged=false,hovering=false,last=0;
@@ -370,6 +370,6 @@ tick();setInterval(tick,1000);
 new ResizeObserver(fit).observe($('stage'));
 new ResizeObserver(()=>showPage(page,false)).observe($('strip'));
 refresh();
-setInterval(()=>{if(!document.hidden&&!slide)refresh()},POLL);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+let pollT=0;const pollStop=()=>{clearInterval(pollT);pollT=0},pollStart=()=>{pollStop();if(!document.hidden)pollT=setInterval(()=>{if(!slide)refresh()},POLL)};pollStart();
+document.addEventListener('visibilitychange',()=>{if(document.hidden){pollStop();return}refresh();pollStart()});
 requestAnimationFrame(rotate);

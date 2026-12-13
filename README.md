@@ -34,6 +34,8 @@ Vercel 또는 Cloudflare Workers와 Supabase를 사용하는 `herdr` 세션 다�
    npx wrangler@4 secret put SESSION_SECRET
    ```
 
+   배포 전에 `npx wrangler@4 secret list`로 같은 Worker에 위 이름이 모두 등록되어 있는지 확인합니다. 누락된 시크릿이 있으면 Wrangler가 배포를 중단합니다. 기존 배포에서 `/api/dashboard`가 `503 storage_not_configured`를 반환하면 Worker에 Supabase 시크릿 두 개가 등록됐는지 확인합니다.
+
    `BRIDGE_KEY`는 로컬 브릿지와 같은 값으로 설정합니다. `SESSION_SECRET`에는 세션 쿠키 서명에 사용할 별도의 임의 비밀값을 입력합니다. 로컬 Worker를 테스트할 때는 같은 이름을 `.dev.vars`에 지정하고 `npx wrangler@4 dev`를 실행합니다.
 4. `npx wrangler@4 deploy`로 배포한 뒤 브릿지의 `MONITOR_URL` 또는 `--url`을 배포된 Worker의 HTTPS 주소로 변경합니다. URL에는 프로젝트 경로를 붙이지 않습니다.
 

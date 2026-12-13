@@ -9,7 +9,7 @@ import {readFileSync} from 'node:fs';
 import worker from '../worker/index.js';
 import {DASHBOARD_STALE_MS,DASHBOARD_EVENT_LIMIT,dashboardEventLabel,dashboardStatus} from '../shared/dashboard-events.mjs';
 import {USAGE_PROVIDERS} from '../shared/usage-state.mjs';
-import {createSupabase,deleteProjectData,projectBucket,supabaseBucket,projectPrefix} from '../lib/supabase-bucket.mjs';
+import {createSupabase,SupabaseConfigError,deleteProjectData,projectBucket,supabaseBucket,projectPrefix} from '../lib/supabase-bucket.mjs';
 import {isAuthed,checkPassword,issueSession,sessionCookie,clearCookie,issueProjectEntry,checkProjectEntry,projectEntryCookie} from '../lib/auth.mjs';
 
 const SLUG=/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,59}$/;
@@ -19,8 +19,14 @@ const SEC={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referr
 const json=(v,s=200,h={})=>Response.json(v,{status:s,headers:{...SEC,...h}});
 const html=(body,s=200,h={})=>new Response(body,{status:s,headers:{...SEC,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",...h}});
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const buckets=new Map(); // one scoped bucket per slug so the worker's per-bucket receipt cache survives between requests
-const bucketFor=(slug,env)=>{let b=buckets.get(slug);if(!b){b=projectBucket(createSupabase(env),slug);buckets.set(slug,b)}return b};
+const buckets=new WeakMap(); // keep receipt caches scoped to both the database and the project
+function bucketFor(slug,env){
+ const client=createSupabase(env);
+ let scopes=buckets.get(client);
+ if(!scopes){scopes=new Map();buckets.set(client,scopes)}
+ if(!scopes.has(slug))scopes.set(slug,projectBucket(client,slug));
+ return scopes.get(slug);
+}
 
 const PAGE_CSS='body{font:15px/1.5 system-ui,sans-serif;margin:0;background:#f4f6f4;color:#1c2a20}main{max-width:960px;margin:0 auto;padding:28px 20px}h1{font-size:22px;margin:0 0 4px}.sub{color:#5b6b60;margin:0 0 22px}.card{background:#fff;border:1px solid #d9e0da;border-radius:10px;padding:16px 18px;margin:0 0 14px}.card h2{font-size:16px;margin:0 0 4px}.card h2 a{color:inherit}.meta{color:#5b6b60;font-size:13px}ul{list-style:none;padding:0;margin:10px 0 0}li{display:flex;gap:8px;align-items:center;padding:3px 0}.dot{width:10px;height:10px;border-radius:50%;background:#9aa59d;flex:none}.working{background:#2e9d4f}.done{background:#2f6fd6}.idle{background:#2e9d4f}.waiting{background:#d9a400}.error,.finished,.offline{background:#d33}form{display:flex;gap:8px;flex-direction:column;max-width:320px}input,button{font:inherit;padding:9px 11px;border-radius:7px;border:1px solid #b8c4bb}button{background:#1f5a34;color:#fff;border:0;cursor:pointer}.err{color:#b00020}@media(prefers-color-scheme:dark){body{background:#141a16;color:#e3ebe5}.card{background:#1c241f;border-color:#2f3b33}.meta,.sub{color:#9fb0a4}input{background:#1c241f;color:inherit;border-color:#3a493f}}';
 
@@ -199,7 +205,12 @@ export async function handle(req,env=process.env,readWebAsset){
   const headers=new Headers(response.headers);
   headers.append('Set-Cookie',projectEntryCookie(target,'',env));
   return new Response(response.body,{status:response.status,headers});
- }catch(e){if(env.DEBUG_ERR)console.error(e);
+ }catch(e){
+  if(e instanceof SupabaseConfigError){
+   console.error(e.message);
+   return json({error:'storage_not_configured'},503);
+  }
+  if(env.DEBUG_ERR)console.error(e);
   return json({error:'서버 오류. 잠시 후 다시 시도해 주세요.'},500);
  }
 }

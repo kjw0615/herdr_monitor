@@ -3,6 +3,9 @@ main = "worker/cf-entry.js"
 compatibility_date = "2025-09-01"
 compatibility_flags = ["nodejs_compat"]
 
+[secrets]
+required = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "BRIDGE_KEY", "ADMIN_PASSWORD", "SESSION_SECRET"]
+
 [vars]
 NODE_ENV = "production"
 

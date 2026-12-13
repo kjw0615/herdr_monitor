@@ -25,7 +25,7 @@ import {collectRequestFiles,collectRequestImages,createFileHandler,documentChang
 import {createTranscriptStore} from './transcript.mjs';
 import {SYNC_MS,identity,screenHash,commandMemory} from './lightweight.mjs';
 const exec=promisify(execFile);
-const WORK_POLL_MS=3000;
+const WORK_POLL_MS=10000;
 const legacyRoles=['agent-1','agent-2','agent-3','agent-4','agent-5'];
 export {samePath};
 export function redact(s){return String(s).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').replace(/\b(?:art_v\d_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]+)\b/g,'[REDACTED]').replace(/(Bearer\s+)[A-Za-z0-9._~-]{16,}/gi,'$1[REDACTED]')}

@@ -83,7 +83,7 @@ export async function runBridge(config){
  const files=createFileHandler({workspace,journal:fileJournal,save});
  let failures=0,first=true,usage={},usagePending=null;
  let requestFiles,nextDocumentSync=0,documentVersions=null;
- let sessions=[],nextSync=0,syncPending=null,visible=new Set();const following=new Map(),sentHashes=new Map();
+ let sessions=[],nextSync=0,syncRequested=false,syncPending=null,visible=new Set();const following=new Map(),sentHashes=new Map();
  const store=createTranscriptStore(),tkey=t=>({projectKey:key,id:t.id,createdMs:t.createdMs});
  const publishScreen=async(t,{text,session,captureId=''})=>{const clean=redact(text);store.addCapture(tkey(t),clean,{observedAt:Date.now()});const r=store.render(tkey(t)),screen={text:r?r.text:clean,transcript:r?.transcript,...activityState(session,text,t.agent)},fp=identity(t),hash=screenHash(screen);
   if(!captureId&&sentHashes.get(fp)===hash)return;
@@ -104,10 +104,14 @@ export async function runBridge(config){
  };
  try{await syncScreens();
  for(;;){try{
-  if(Date.now()>=nextSync&&!syncPending)syncPending=syncScreens().catch(e=>console.log('Screen sync retry:',redact(e.message))).finally(()=>{syncPending=null});
+  if((syncRequested||Date.now()>=nextSync)&&!syncPending){
+   syncRequested=false;
+   nextSync=Date.now()+SYNC_MS;
+   syncPending=syncScreens().catch(e=>console.log('Screen sync retry:',redact(e.message))).finally(()=>{syncPending=null});
+  }
   const work=await call('/api/agent/work',{projectKey:key}),receivedAt=Date.now();
   const {commands,captures=[],fileRequests=[]}=work,refreshed=new Set();
-  const nextVisible=new Set((work.visible||[]).map(identity));if([...nextVisible].sort().join('|')!==[...visible].sort().join('|'))nextSync=0;visible=nextVisible;
+  const nextVisible=new Set((work.visible||[]).map(identity));if([...nextVisible].sort().join('|')!==[...visible].sort().join('|'))syncRequested=true;visible=nextVisible;
   if(first){console.log('First sync accepted: '+sessions.length+' role sessions.');first=false}
   for(const c of commands||[]){
    if(c?.kind===SYNC_REFRESH){
@@ -161,7 +165,7 @@ export async function runBridge(config){
        :await closeSession({request:c,target,workspace,hcCall});
       const needsSync=c.kind===SESSION_RENAME&&result.status==='accepted';
       recent.set(c.id,{...result,needsSync,at:Date.now()});
-      if(result.terminal&&!needsSync)nextSync=0;
+      if(result.terminal&&!needsSync)syncRequested=true;
      }
     }
     let {needsSync,...receipt}=recent.get(c.id);
@@ -196,6 +200,7 @@ export async function runBridge(config){
       store.addRequest(tkey(t),{commandId:c.id,text:redact(c.text),prompt:t.agent==='claude'?'message.md 확인':c.text,via:t.agent==='claude'?'message.md 경유':''});
       try{recent.set(c.id,{...await deliver({command,target:t,hcCall,workspace,onScreen:async screen=>{await publishScreen(t,{...screen,captureId:c.id});refreshed.add(t.id)}}),at:Date.now()})}catch{recent.set(c.id,{status:'uncertain',detail:'일부 전달됐을 수 있습니다. 해당 세션과 message.md를 확인하세요.',at:Date.now()})}
       store.setDelivery(tkey(t),c.id,recent.get(c.id).status);
+      syncRequested=true;
       }
       console.log('Command '+c.id+' '+recent.get(c.id).status);
      }
@@ -209,9 +214,12 @@ export async function runBridge(config){
    const out=c&&c.projectKey===key?await files.handle(c,{deadline:receivedAt+(Number(c.expiresAt)-(work.now||receivedAt))}):{status:'failed',code:'project_mismatch',error:'프로젝트가 맞지 않습니다.'};
    console.log('File request '+c?.id+' '+c?.operation+' '+out.status+(out.code?' '+out.code:''));
    await call('/api/agent/files-result',{id:c?.id,projectKey:key,payloadHash:payloadHash(c),...out});
-   if(c.operation==='write'&&out.status==='done'&&documentVersions){
-    const {area,category,name,version}=out.result;
-    const doc={area,category,name,version};documentVersions.set(fileRefKey(doc),doc);
+   if(c.operation==='write'&&out.status==='done'){
+    syncRequested=true;
+    if(documentVersions){
+     const {area,category,name,version}=out.result;
+     const doc={area,category,name,version};documentVersions.set(fileRefKey(doc),doc);
+    }
    }
   }
   for(const c of captures){console.log('Capture request '+c.id+' for '+c.sessionId);const t=sessions.find(s=>s.id===c.sessionId&&s.createdMs===c.sessionCreatedMs);if(t&&c.projectKey===key)following.set(t.id,{target:t,until:Date.now()+60000,captureId:c.id})}

@@ -8,12 +8,12 @@ import {readFileSync} from 'node:fs';
 import {mergeUsage,USAGE_PROVIDERS,USAGE_REFRESH} from '../shared/usage-state.mjs';
 import {userFiles,pendingFiles,agentFileResult,agentDocuments} from './file-api.mjs';
 // Vercel adaptation: BASE_CSS is inlined once; pageHtml() prefixes every absolute path with the project basePath.
-const BASE_CSS=readFileSync(new URL('../web/base.css',import.meta.url),'utf8');
-const HTML_BASE=RAW_HTML.replace('__BASE_CSS__',()=>BASE_CSS);
+let nodeBaseCss;
 const htmlCache=new Map();
-export function pageHtml(base=''){
+export function pageHtml(base='',baseCss){
  let h=htmlCache.get(base);if(h)return h;
- h=HTML_BASE.split("'/api/").join("'"+base+"/api/").split("'/api/files'").join("'"+base+"/api/files'")
+ const css=baseCss??(nodeBaseCss??=readFileSync(new URL('../web/base.css',import.meta.url),'utf8'));
+ h=RAW_HTML.replace('__BASE_CSS__',()=>css).split("'/api/").join("'"+base+"/api/").split("'/api/files'").join("'"+base+"/api/files'")
   .split("'/requests':'/'").join("'"+base+"/requests':'"+base+"/'").split("'/requests'").join("'"+base+"/requests'")
   .split('href="/requests"').join('href="'+base+'/requests"')
   .split('/signin-with-chatgpt?returnTo=%2F').join(base+'/login?returnTo='+encodeURIComponent(base+'/'));
@@ -143,7 +143,7 @@ export default {async fetch(req,env){try{
  const authed=!!env.authed;
  // Work delivery and file routes require the authenticated project session.
  if(!authed&&!PUBLIC.has(p))return p.startsWith('/api/')?json({error:'signin_required'},401):Response.redirect(url.origin+base+'/login?returnTo='+encodeURIComponent(base+p),302);
- if((p==='/'||p==='/requests')&&req.method==='GET')return new Response(pageHtml(base),{headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});
+ if((p==='/'||p==='/requests')&&req.method==='GET')return new Response(pageHtml(base,await env.readWebAsset?.('base.css')),{headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});
  if(p==='/api/uploads')return uploadImage(req,url,bucket);
  {const r=await userFiles(req,url,bucket);if(r)return r}
  if(p==='/api/screen'&&req.method==='GET'){const snapshot=await read(bucket,'snapshot'),s=snapshot?.sessions.find(s=>s.id===url.searchParams.get('sessionId'));if(!s)return json({error:'unknown_target'},404);const commandId=url.searchParams.get('commandId'),[session,ack]=await Promise.all([currentScreen(bucket,s,snapshot.project?.key),UUID.test(commandId||'')?receipts(bucket).get(commandId)?.ack||null:null]);return json({session,updatedAt:snapshot.updatedAt,ack,receipt:await captureReceipt(bucket,url.searchParams.get('captureId'),s),now:Date.now()})}

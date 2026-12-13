@@ -1,6 +1,6 @@
 # herdr_monitor
 
-Vercel + Supabase 기반의 `herdr` 세션 다중 프로젝트 모니터링 대시보드 및 로컬 브릿지입니다.
+Vercel 또는 Cloudflare Workers와 Supabase를 사용하는 `herdr` 세션 다중 프로젝트 모니터링 대시보드 및 로컬 브릿지입니다.
 
 ## 주요 기능
 - **`/` (종합 상황판 Session Desk)**: 3D 프로젝트 허브, 카드, 상태 매트릭스를 로그인 없이 확인하고, 로그인하면 남은 사용량·처리할 항목·이벤트 로그까지 표시. 타워나 카드를 두 번 누르면 비밀번호 입력 후 해당 프로젝트 모니터링으로 이동 (화면 파일: `web/dashboard.*`)
@@ -19,6 +19,27 @@ Vercel + Supabase 기반의 `herdr` 세션 다중 프로젝트 모니터링 대�
    node bridge/start.mjs --url https://<your-app>.vercel.app/<project-slug> --workspace <project-dir>
    ```
    (환경변수 `MONITOR_URL`, `BRIDGE_KEY`, `WORKSPACE_DIR` 사용 가능)
+
+### Cloudflare Workers 배포
+
+1. 저장소 루트에서 `npm ci`를 실행하고 Supabase에 `supabase/schema.sql`을 적용합니다. 기존 Supabase를 사용하면 동일한 프로젝트 데이터를 조회합니다.
+2. `npx wrangler@4 login`으로 Cloudflare 계정에 로그인합니다. `wrangler.toml`은 `worker/cf-entry.js`를 실행하고 `web/`을 `ASSETS` 바인딩으로 제공합니다. 대시보드와 프로젝트 라우팅은 Vercel과 같은 코드를 사용합니다.
+3. 다음 바인딩을 설정합니다. 각 명령의 프롬프트에 값을 입력합니다.
+
+   ```bash
+   npx wrangler@4 secret put SUPABASE_URL
+   npx wrangler@4 secret put SUPABASE_SERVICE_ROLE_KEY
+   npx wrangler@4 secret put BRIDGE_KEY
+   npx wrangler@4 secret put ADMIN_PASSWORD
+   npx wrangler@4 secret put SESSION_SECRET
+   ```
+
+   `BRIDGE_KEY`는 로컬 브릿지와 같은 값으로 설정합니다. `SESSION_SECRET`에는 세션 쿠키 서명에 사용할 별도의 임의 비밀값을 입력합니다. 로컬 Worker를 테스트할 때는 같은 이름을 `.dev.vars`에 지정하고 `npx wrangler@4 dev`를 실행합니다.
+4. `npx wrangler@4 deploy`로 배포한 뒤 브릿지의 `MONITOR_URL` 또는 `--url`을 배포된 Worker의 HTTPS 주소로 변경합니다. URL에는 프로젝트 경로를 붙이지 않습니다.
+
+   ```bash
+   node bridge/start.mjs --url https://<worker>.<subdomain>.workers.dev --workspace <project-dir>
+   ```
 
 ## 안티 사용량 캐시
 

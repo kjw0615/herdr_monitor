@@ -25,6 +25,7 @@ import {collectRequestFiles,collectRequestImages,createFileHandler,documentChang
 import {createTranscriptStore} from './transcript.mjs';
 import {SYNC_MS,identity,screenHash,commandMemory} from './lightweight.mjs';
 const exec=promisify(execFile);
+const WORK_POLL_MS=3000;
 const legacyRoles=['agent-1','agent-2','agent-3','agent-4','agent-5'];
 export {samePath};
 export function redact(s){return String(s).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').replace(/\b(?:art_v\d_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]+)\b/g,'[REDACTED]').replace(/(Bearer\s+)[A-Za-z0-9._~-]{16,}/gi,'$1[REDACTED]')}
@@ -247,7 +248,7 @@ export async function runBridge(config){
   // Command receipts are capped by commandMemory; no disk history.
   if(failures)console.log('Connection restored');failures=0;
  }catch(e){failures++;if(failures===1||failures%12===0)console.log('Bridge retry:',redact(e.message))}
- await new Promise(r=>setTimeout(r,failures?Math.min(4000+failures*1000,30000):500));
+ await new Promise(r=>setTimeout(r,failures?Math.min(4000+failures*1000,30000):WORK_POLL_MS));
  }}finally{await cleanup()}
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))secretInput().then(runBridge).catch(e=>{console.error(redact(e.message));process.exit(1)});

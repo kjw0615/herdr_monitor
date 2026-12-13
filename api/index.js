@@ -82,13 +82,24 @@ async function listProjects(env){
  return dashboardData(await projectSnapshots(env),false).projects;
 }
 
-// 메인 화면은 고정 틀만 보내고, 데이터는 화면에서 /api/dashboard를 읽는다.
-// 배포 묶음에 파일이 포함되도록 경로를 글자 그대로 적는다.
-const DASHBOARD_CSS=readFileSync(new URL('../web/dashboard.css',import.meta.url),'utf8');
-const DASHBOARD_BODY=readFileSync(new URL('../web/dashboard.html',import.meta.url),'utf8');
-const DASHBOARD_JS=readFileSync(new URL('../web/dashboard.js',import.meta.url),'utf8');
-const DASHBOARD_HTML='<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Session Desk · Herdr Monitor</title><style>'+DASHBOARD_CSS+'</style></head><body>'
- +DASHBOARD_BODY+'<noscript><p>자바스크립트를 켜야 상황판이 표시됩니다.</p></noscript><script>'+DASHBOARD_JS+'</script></body></html>';
+function renderDashboard(css,body,script){
+ return '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Session Desk · Herdr Monitor</title><style>'+css+'</style></head><body>'
+  +body+'<noscript><p>자바스크립트를 켜야 상황판이 표시됩니다.</p></noscript><script>'+script+'</script></body></html>';
+}
+
+let nodeDashboard;
+async function dashboardHtml(readWebAsset){
+ if(readWebAsset){
+  const assets=await Promise.all(['dashboard.css','dashboard.html','dashboard.js'].map(readWebAsset));
+  return renderDashboard(...assets);
+ }
+ // Literal paths keep the assets in Vercel's traced deployment bundle.
+ return nodeDashboard??=renderDashboard(
+  readFileSync(new URL('../web/dashboard.css',import.meta.url),'utf8'),
+  readFileSync(new URL('../web/dashboard.html',import.meta.url),'utf8'),
+  readFileSync(new URL('../web/dashboard.js',import.meta.url),'utf8'),
+ );
+}
 
 function safeReturn(value){
  if(typeof value!=='string')return '/';
@@ -148,10 +159,10 @@ async function deleteProject(req,url,slug,env){
  return json({ok:true,redirectTo:'/'});
 }
 
-export async function handle(req,env=process.env){
+export async function handle(req,env=process.env,readWebAsset){
  try{
   const url=new URL(req.url),parts=url.pathname.split('/').filter(Boolean),first=parts[0]||'';
-  if(!first)return req.method==='GET'?html(DASHBOARD_HTML):json({error:'method'},405);
+  if(!first)return req.method==='GET'?html(await dashboardHtml(readWebAsset)):json({error:'method'},405);
   if(first==='login')return login(req,url,env);
   if(first==='logout')return new Response(null,{status:303,headers:{...SEC,Location:'/','Set-Cookie':clearCookie()}});
   if(first==='api'){
@@ -183,7 +194,7 @@ export async function handle(req,env=process.env){
   }
   if(entry&&(!authed||!checkProjectEntry(req,target,env)))return await projectLoginModal(target,env);
   if(!isAgent&&!authed)return parts[1]==='api'?json({error:'signin_required'},401):Response.redirect(url.origin+'/login?returnTo=%2F',302);
-  const response=await worker.fetch(req,{BUCKET:bucketFor(first,env),BRIDGE_KEY:env.BRIDGE_KEY,base,authed});
+  const response=await worker.fetch(req,{BUCKET:bucketFor(first,env),BRIDGE_KEY:env.BRIDGE_KEY,base,authed,readWebAsset});
   if(!entry)return response;
   const headers=new Headers(response.headers);
   headers.append('Set-Cookie',projectEntryCookie(target,'',env));

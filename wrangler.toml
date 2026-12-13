@@ -1,5 +1,7 @@
 name = "herdr-monitor"
 main = "worker/cf-entry.js"
+# Project HTML embeds function source; keepNames adds a Worker-only __name helper.
+keep_names = false
 compatibility_date = "2025-09-01"
 compatibility_flags = ["nodejs_compat"]
 

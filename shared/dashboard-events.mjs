@@ -1,4 +1,4 @@
-export const DASHBOARD_STALE_MS=60000;
+export const DASHBOARD_STALE_MS=90000;
 export const DASHBOARD_EVENT_LIMIT=40;
 const statusNames=new Map([
  ['working','working'],['running','working'],['blocked','waiting'],['waiting','waiting'],

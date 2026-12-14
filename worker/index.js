@@ -13,8 +13,9 @@ const htmlCache=new Map();
 export function pageHtml(base='',baseCss){
  let h=htmlCache.get(base);if(h)return h;
  const css=baseCss??(nodeBaseCss??=readFileSync(new URL('../web/base.css',import.meta.url),'utf8'));
- h=RAW_HTML.replace('__BASE_CSS__',()=>css).split("'/api/").join("'"+base+"/api/").split("'/api/files'").join("'"+base+"/api/files'")
-  .split("'/requests':'/'").join("'"+base+"/requests':'"+base+"/'").split("'/requests'").join("'"+base+"/requests'")
+ // 함수를 toString()으로 넣은 스크립트는 Workers 번들러(esbuild)가 따옴표를 큰따옴표로 바꿀 수 있어 두 가지를 모두 처리한다.
+ h=RAW_HTML.replace('__BASE_CSS__',()=>css).replace(/(['"])\/api\//g,(m,q)=>q+base+'/api/')
+  .replace(/(['"])\/requests\1:(['"])\/\2/g,(m,q,r)=>q+base+'/requests'+q+':'+r+base+'/'+r).replace(/(['"])\/requests\1/g,(m,q)=>q+base+'/requests'+q)
   .split('href="/requests"').join('href="'+base+'/requests"')
   .split('/signin-with-chatgpt?returnTo=%2F').join(base+'/login?returnTo='+encodeURIComponent(base+'/'));
  htmlCache.set(base,h);return h}

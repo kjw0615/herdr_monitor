@@ -1,6 +1,15 @@
 node_modules/
 .env
 .env.local
+.env-*
+..env-*
+작업폴더/
+작업문서/
+확인요청/
+보관/
+AGENTS.md
+CLAUDE.md
+GEMINI.md
 .dev.vars
 .dev.vars.*
 .wrangler/

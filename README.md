@@ -1,6 +1,6 @@
 # herdr_monitor
 
-Vercel 또는 Cloudflare Workers와 Supabase를 사용하는 `herdr` 세션 다중 프로젝트 모니터링 대시보드 및 로컬 브릿지입니다.
+로컬 Node.js·MariaDB 또는 Vercel/Cloudflare Workers·Supabase를 사용하는 `herdr` 세션 다중 프로젝트 모니터링 대시보드 및 로컬 브릿지입니다.
 
 ## 주요 기능
 - **`/` (종합 상황판 Session Desk)**: 3D 프로젝트 허브, 카드, 상태 매트릭스를 로그인 없이 확인하고, 로그인하면 남은 사용량·처리할 항목·이벤트 로그까지 표시. 타워나 카드를 두 번 누르면 비밀번호 입력 후 해당 프로젝트 모니터링으로 이동 (화면 파일: `web/dashboard.*`)
@@ -8,6 +8,43 @@ Vercel 또는 Cloudflare Workers와 Supabase를 사용하는 `herdr` 세션 다�
 - **채팅 이미지 첨부**: 입력창의 📎 버튼이나 Ctrl+V 로 PNG·JPEG·WebP 를 메시지당 3장까지 첨부. 브라우저에서 긴 변 2000px·1MB 이하로 줄여 보내며 PC 브릿지가 작업 폴더의 `.session-desk-uploads/` 에 저장
 
 ## 배포 및 설정
+
+### 로컬 Node.js + MariaDB
+
+1. MariaDB 11.2 이상이 로컬에서 실행 중인지 확인하고 저장소 루트에서 `npm ci`를 실행합니다.
+2. 기존 로컬 `.env`에 있는 `ADMIN_PASSWORD` 및 `BRIDGE_KEY`를 사용합니다. 처음 설정할 때는 두 값 모두 직접 설정합니다.
+3. MariaDB 관리자 자격으로 다음 명령을 한 번 실행합니다. PowerShell에서 비밀번호를 숨겨 입력합니다.
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\scripts\setup-mariadb.ps1
+   ```
+
+   초기화는 `herdr_monitor` 데이터베이스와 `monitor_kv`, `monitor_deleted_projects`, `monitor_project_locks` 테이블을 생성합니다. `herdr_user@localhost`와 `herdr_user@127.0.0.1`에 필요한 테이블 권한만 부여하고 임의 비밀번호를 로컬 `.env`에 저장합니다. 관리자 비밀번호는 초기화에만 사용하며 저장하지 않습니다. 기본 MariaDB 포트는 3306입니다. 다른 포트는 초기화 전 `MARIADB_PORT`로 설정합니다.
+4. 서버를 실행합니다.
+
+   ```powershell
+   npm run serve
+   ```
+
+   기본 주소는 `http://127.0.0.1:8787`이며 `MONITOR_HOST`, `MONITOR_PORT` 환경변수로 변경할 수 있습니다. HTTPS 역방향 프록시를 사용할 때 `MONITOR_PUBLIC_URL=https://<도메인>`을 설정하면 해당 호스트의 요청 URL 및 인증 쿠키에 HTTPS를 적용합니다. 원격 브릿지는 Node 서버 또는 프록시의 HTTP(S) 주소로 접속합니다.
+5. 브릿지 실행 시 새 서버 주소를 지정합니다.
+
+   ```powershell
+   node bridge/start.mjs --url http://127.0.0.1:8787 --workspace <project-dir>
+   ```
+
+   새 로컬 DB는 브릿지의 다음 동기화부터 프로젝트 데이터를 수신합니다. 이전 Supabase의 저장 데이터 이관은 별도 작업입니다.
+
+MariaDB 통합 테스트는 초기화된 테스트 전용 DB에서 실행합니다. 실제 프로젝트 저장소를 사용하면 테스트 프로젝트와 삭제 기록이 생성되므로 별도 테스트 인스턴스를 사용합니다.
+
+```powershell
+$env:MARIADB_INTEGRATION_TEST='1'
+node --env-file=.env --test tests/mariadb.test.mjs
+Remove-Item Env:MARIADB_INTEGRATION_TEST
+```
+
+### Vercel + Supabase
+
 1. **Supabase**: `supabase/schema.sql`을 Supabase SQL Editor에서 실행해 `monitor_kv` 테이블 생성
 2. **Vercel 환경변수**:
    - `SUPABASE_URL`

@@ -1,15 +1,7 @@
 name = "monitor"
 main = "worker/cf-entry.js"
-# Project HTML embeds function source; keepNames adds a Worker-only __name helper.
-keep_names = false
 compatibility_date = "2025-09-01"
-compatibility_flags = ["nodejs_compat"]
+compatibility_flags = ["allow_custom_ports"]
 
 [vars]
-NODE_ENV = "production"
-
-[assets]
-directory = "./web"
-binding = "ASSETS"
-run_worker_first = true
-html_handling = "none"
+UPSTREAM_ORIGIN = "http://kjw0615.iptime.org:8787"
